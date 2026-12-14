@@ -7,15 +7,11 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Anton&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script>
 /* ================= INSTELLINGEN =================
-   Geen database nodig: de laptop aan de beamer is het centrale punt, de gsm's verbinden er rechtstreeks mee (WebRTC via PeerJS).
-   Optioneel: voeg hier een TURN-server toe als sommige gsm's op mobiele data geen verbinding krijgen. */
-const ICE_SERVERS = [
-  { urls: "stun:stun.l.google.com:19302" },
-  { urls: "stun:stun1.l.google.com:19302" }
-];
+   Tussenstation: gsm's en laptop wisselen berichten uit via een gratis relay-dienst (ntfy.sh) over gewone HTTPS.
+   Geen account, geen database, werkt ook op netwerken die rechtstreekse verbindingen blokkeren. */
+const RELAY_URL = "https://ntfy.sh";
 /* ================================================ */
 </script>
 <style>
@@ -129,7 +125,7 @@ body:hover #hud{opacity:1}
       <div class="lbl track" style="color:var(--txt)" id="stSeason"></div>
       <div id="startQr"></div>
       <div class="lbl track" style="margin-top:2vh">Scan met je gsm om mee te stemmen</div>
-      <div class="lbl track" style="margin-top:1.2vh;color:var(--gold)"><span id="nConn">0</span> gsm's verbonden</div>
+      <div class="lbl track" style="margin-top:1.2vh;color:var(--gold)"><span id="nConn">0</span> gsm's aangemeld</div>
     </section>
 
     <section class="screen" id="ov">
@@ -240,109 +236,106 @@ const DEFAULT_SHOW = {
   ].map(([t,s]) => ({title:t, sub:s, video:null, nominees:[1,2,3].map(n => ({nr:n, name:"Genomineerde "+n, extra:"", photo:null}))}))
 };
 
-/* ---------------- transport: PeerJS (laptop = host, gsm = client) ---------------- */
-const PEER_PREFIX = "belisia-awards-v1-";
-function peerOpts(){
-  const h = params.get("peerhost");
-  const o = { config: { iceServers: ICE_SERVERS }, debug: 1 };
-  if (h){ const [host, port] = h.split(":"); Object.assign(o, { host, port: +port || 9000, path: "/", secure: false }); }
-  return o;
+/* ---------------- transport: tussenstation (ntfy relay over HTTPS) ---------------- */
+const RELAY = (params.get("relay") || RELAY_URL).replace(/\/$/, "");
+const topicOf = (code, key) => "belisia-awards-" + code + "-" + key;
+async function relayPost(topic, obj){
+  const r = await fetch(RELAY + "/" + topic, { method: "POST", body: JSON.stringify(obj) });
+  if (!r.ok) throw new Error("relay " + r.status);
+}
+function relaySub(topic, since, onMsg, onStatus){
+  let es = null, lastId = null, dead = false;
+  const open = () => {
+    if (dead) return;
+    const s = lastId ? lastId : since;
+    es = new EventSource(RELAY + "/" + topic + "/sse?since=" + encodeURIComponent(s));
+    es.onopen = () => onStatus && onStatus("online");
+    es.onmessage = e => {
+      let m; try { m = JSON.parse(e.data); } catch(err){ return; }
+      if (m.event && m.event !== "message") return;
+      if (m.id) lastId = m.id;
+      let body; try { body = JSON.parse(m.message); } catch(err){ return; }
+      onMsg(body, m.time || 0);
+    };
+    es.onerror = () => {
+      onStatus && onStatus("herverbinden…");
+      if (es.readyState === 2){ es.close(); setTimeout(open, 3000); } // closed: reopen ourselves
+    };
+  };
+  open();
+  return { close(){ dead = true; es && es.close(); } };
 }
 
-/* Host: keeps the current state, collects votes (one per gsm per rubriek), tells every gsm the state. */
-function createHost(code, handlers){
-  const conns = new Set(); let state = {phase:"wait", cat:-1}, peer = null;
-  const votes = {}; // cat -> Map(device -> nominee)
-  const lsKey = "awards-votes-" + code;
-  try { const saved = JSON.parse(localStorage.getItem(lsKey) || "{}"); for (const c in saved) votes[c] = new Map(Object.entries(saved[c])); } catch(e){}
-  const persist = () => { try { const o = {}; for (const c in votes) o[c] = Object.fromEntries(votes[c]); localStorage.setItem(lsKey, JSON.stringify(o)); } catch(e){} };
-  const count = () => handlers.onConn && handlers.onConn([...conns].filter(c => c.open).length);
-  function send(c, m){ try { if (c.open) c.send(m); } catch(e){} }
-  function handle(conn, d){
-    if (!d || typeof d !== "object") return;
-    if (d.t === "hello"){ send(conn, {t:"state", state}); return; }
-    if (d.t === "vote"){
-      const cat = +d.cat, dev = String(d.device || "").slice(0, 80), nom = +d.nominee;
-      let status = "ok";
-      if (state.phase !== "vote" || state.cat !== cat) status = "closed";
-      else if (!state.nominees || !state.nominees.some(n => n.nr === nom)) status = "closed";
-      else if ((votes[cat] = votes[cat] || new Map()).has(dev)) status = "dup";
-      else { votes[cat].set(dev, nom); persist(); handlers.onVote && handlers.onVote(cat); }
-      send(conn, {t:"ack", id:d.id, status, cat});
-    }
-  }
-  function start(){
-    return new Promise((resolve, reject) => {
-      let tries = 0, done = false;
-      const fail = msg => { if (!done){ done = true; reject(new Error(msg)); } };
-      const timer = setTimeout(() => fail("Geen verbinding met de PeerJS-server. Controleer het internet van de laptop."), 25000);
-      const make = () => {
-        if (typeof Peer !== "function") return fail("PeerJS kon niet laden (geen internet?).");
-        peer = new Peer(PEER_PREFIX + code, peerOpts());
-        peer.on("open", () => { if (!done){ done = true; clearTimeout(timer); resolve(); } handlers.onStatus && handlers.onStatus("online"); });
-        peer.on("error", e => {
-          if (e.type === "unavailable-id"){ peer.destroy(); if (tries++ < 8) setTimeout(make, 3000); else fail("Sessiecode is al in gebruik op een ander toestel. Kies een andere code."); return; }
-          handlers.onStatus && handlers.onStatus("fout: " + e.type); console.warn(e);
-        });
-        peer.on("disconnected", () => { handlers.onStatus && handlers.onStatus("herverbinden…"); setTimeout(() => { try { if (!peer.destroyed) peer.reconnect(); } catch(e){} }, 1500); });
-        peer.on("connection", conn => {
-          conns.add(conn);
-          conn.on("open", () => { send(conn, {t:"state", state}); count(); });
-          conn.on("data", d => handle(conn, d));
-          conn.on("close", () => { conns.delete(conn); count(); });
-          conn.on("error", () => { conns.delete(conn); count(); });
-        });
-      };
-      make();
-    });
+/* Host (laptop): leest stemmen van het tussenstation, publiceert de stand van de show. */
+function createHost(code, key, handlers){
+  const T = topicOf(code, key);
+  let state = {phase:"wait", cat:-1};
+  const votes = {}, seen = new Set();
+  const lsKey = "awards-host-" + code;
+  let closed = {};
+  try { const sv = JSON.parse(localStorage.getItem(lsKey) || "{}"); closed = sv.closed || {}; for (const c in (sv.votes || {})) votes[c] = new Map(Object.entries(sv.votes[c])); } catch(e){}
+  const persist = () => { try { const o = {}; for (const c in votes) o[c] = Object.fromEntries(votes[c]); localStorage.setItem(lsKey, JSON.stringify({votes:o, closed})); } catch(e){} };
+  const count = () => handlers.onConn && handlers.onConn(seen.size);
+  function handle(m, time){
+    if (!m || typeof m !== "object") return;
+    const dev = String(m.device || "").slice(0, 80); if (!dev) return;
+    if (!dev.startsWith("test-") && !seen.has(dev)){ seen.add(dev); count(); }
+    if (m.t !== "vote") return;
+    const cat = +m.cat, nom = +m.nominee;
+    if (!(cat >= 0) || !handlers.validNominee(cat, nom)) return;
+    if (closed[cat] && time > closed[cat] + 2) return;            // te laat
+    const map = (votes[cat] = votes[cat] || new Map());
+    if (map.has(dev)) return;                                      // één stem per gsm
+    map.set(dev, nom); persist(); handlers.onVote && handlers.onVote(cat);
   }
   return {
-    start, votes,
-    setState(s){ state = s; conns.forEach(c => send(c, {t:"state", state})); },
+    votes,
+    start(){
+      return new Promise((resolve, reject) => {
+        let done = false;
+        const t = setTimeout(() => { if (!done){ done = true; reject(new Error("Het tussenstation (" + RELAY + ") is niet bereikbaar. Controleer het internet van de laptop.")); } }, 20000);
+        relaySub(T + "-v", "12h", handle, st => {
+          handlers.onStatus && handlers.onStatus(st);
+          if (st === "online" && !done){ done = true; clearTimeout(t); resolve(); }
+        });
+      });
+    },
+    setState(s){
+      const prev = state; state = s;
+      if (s.phase === "vote" && closed[s.cat]){ delete closed[s.cat]; persist(); }            // (her)open
+      if (prev.phase === "vote" && !(s.phase === "vote" && s.cat === prev.cat)){ closed[prev.cat] = Math.floor(Date.now() / 1000); persist(); }
+      const send = (n) => relayPost(T + "-s", state).catch(() => { if (n < 4) setTimeout(() => send(n + 1), 1500 * (n + 1)); });
+      send(0);
+    },
+    closeCat(cat){ if (!closed[cat]){ closed[cat] = Math.floor(Date.now() / 1000); persist(); } },
     addLocal(cat, dev, nom){ (votes[cat] = votes[cat] || new Map()).set(dev, nom); persist(); },
   };
 }
 
 /* Client (gsm) */
-function createClient(code, handlers){
-  let peer = null, conn = null, retryT = null, seq = 0; const waiting = {};
-  function retry(ms){ clearTimeout(retryT); retryT = setTimeout(connect, ms || 3000); }
-  function connect(){
-    clearTimeout(retryT);
-    if (!peer || peer.destroyed){
-      if (typeof Peer !== "function"){ handlers.onStatus("offline"); return retry(4000); }
-      peer = new Peer(undefined, peerOpts());
-      peer.on("open", connect);
-      peer.on("error", e => { if (e.type === "peer-unavailable") handlers.onStatus("nohost"); else handlers.onStatus("offline"); retry(3000); });
-      peer.on("disconnected", () => { try { peer.reconnect(); } catch(e){} });
-      return;
-    }
-    if (!peer.open) return retry(2000);
-    try { if (conn) conn.close(); } catch(e){}
-    conn = peer.connect(PEER_PREFIX + code, { reliable: true });
-    const watchdog = setTimeout(() => { if (!conn.open){ handlers.onStatus("offline"); connect(); } }, 9000);
-    conn.on("open", () => { clearTimeout(watchdog); handlers.onStatus("online"); conn.send({t:"hello"}); });
-    conn.on("data", d => {
-      if (d && d.t === "state") handlers.onState(d.state);
-      if (d && d.t === "ack" && waiting[d.id]){ waiting[d.id](d.status); delete waiting[d.id]; }
-    });
-    conn.on("close", () => { handlers.onStatus("offline"); retry(2000); });
-    conn.on("error", () => { handlers.onStatus("offline"); retry(2000); });
-  }
+function createClient(code, key, device, handlers){
+  const T = topicOf(code, key);
+  let latest = null, helloSent = false;
   return {
-    connect,
-    vote(cat, device, nominee){
-      return new Promise((res, rej) => {
-        if (!conn || !conn.open) return rej(new Error("offline"));
-        const id = ++seq; waiting[id] = res;
-        conn.send({t:"vote", id, cat, device, nominee});
-        setTimeout(() => { if (waiting[id]){ delete waiting[id]; rej(new Error("timeout")); } }, 7000);
+    connect(){
+      relaySub(T + "-s", "12h", st => { latest = st; handlers.onState(st); }, st => {
+        handlers.onStatus(st);
+        if (st === "online" && !helloSent){ helloSent = true; relayPost(T + "-v", {t:"hello", device}).catch(() => { helloSent = false; }); }
+        if (st === "online" && !latest) setTimeout(() => { if (!latest) handlers.onStatus("nohost"); }, 2500);
       });
+    },
+    async vote(cat, dev, nominee){
+      let lastErr;
+      for (let i = 0; i < 3; i++){
+        try { await relayPost(T + "-v", {t:"vote", device:dev, cat, nominee}); return "ok"; }
+        catch(e){ lastErr = e; await new Promise(r => setTimeout(r, 1200)); }
+      }
+      throw lastErr;
     }
   };
 }
 
-function voteUrl(code){ const u = new URL(location.href); u.search = "?stem=" + encodeURIComponent(code); u.hash = ""; return u.toString(); }
+function voteUrl(code, key){ const u = new URL(location.href); const rl = params.get("relay"); u.search = "?stem=" + encodeURIComponent(code) + "&k=" + encodeURIComponent(key) + (rl ? "&relay=" + encodeURIComponent(rl) : ""); u.hash = ""; return u.toString(); }
 function qr(el, text){
   if (typeof qrcode !== "function"){ el.textContent = text; el.style.fontSize = "10px"; return; }
   const q = qrcode(0, "M"); q.addData(text); q.make();
@@ -406,7 +399,7 @@ async function startVoter(code){
     render();
   };
   let everOnline = false;
-  const client = createClient(code, {
+  const client = createClient(code, params.get("k") || "", device, {
     onState: apply,
     onStatus: st => {
       if (st === "online"){ everOnline = true; return; }
@@ -424,7 +417,7 @@ async function startVoter(code){
 /* ====================================================================== */
 async function startPresenter(){
   $("#presenter").classList.remove("hidden");
-  $("#mode").textContent = "Geen database nodig: de gsm's verbinden rechtstreeks met deze laptop. Laat deze pagina open tijdens de hele show.";
+  $("#mode").textContent = "Geen database nodig: stemmen lopen via een gratis tussenstation (gewone internetverbinding). Laat deze pagina open tijdens de hele show.";
   $("#mode").style.background = "#14301a";
   let lastCode = ""; try { lastCode = localStorage.getItem("awards-lastcode") || ""; } catch(e){}
   $("#code").value = randCode();
@@ -447,7 +440,10 @@ async function startPresenter(){
     const code = ($("#code").value || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "") || randCode();
     try { localStorage.setItem("awards-lastcode", code); } catch(e){}
     const handlers = {};
-    const host = createHost(code, {onVote: c => handlers.onVote && handlers.onVote(c), onConn: n => handlers.onConn && handlers.onConn(n), onStatus: st => handlers.onStatus && handlers.onStatus(st)});
+    let key; try { key = localStorage.getItem("awards-key-" + code); if (!key){ key = Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6); localStorage.setItem("awards-key-" + code, key); } } catch(e){ key = Math.random().toString(36).slice(2, 12); }
+    const host = createHost(code, key, {onVote: c => handlers.onVote && handlers.onVote(c), onConn: n => handlers.onConn && handlers.onConn(n), onStatus: st => handlers.onStatus && handlers.onStatus(st),
+      validNominee: (c, n) => !!(SHOW.categories[c] && SHOW.categories[c].nominees.some(x => +x.nr === n))});
+    host.key = key;
     $("#bStart").disabled = true; $("#bStart").textContent = "Verbinden…";
     try { await host.start(); }
     catch(e){ alert(e.message || e); $("#bStart").disabled = false; $("#bStart").textContent = "Start de show"; return; }
@@ -462,14 +458,14 @@ function runShow(code, host, handlers, SHOW, M, nVoters, autoNext, showLive, rev
   $("#stTitle").textContent = SHOW.title || "Belisia Awards";
   $("#endTitle").textContent = SHOW.title || "Belisia Awards";
   $("#stSeason").textContent = SHOW.season || "";
-  const url = voteUrl(code);
+  const url = voteUrl(code, host.key); window._voteUrl = url;
   qr($("#startQr"), url); qr($("#qrBox"), url);
   $("#vTot").textContent = nVoters;
 
   /* votes (kept by the host) */
   const votes = host.votes;
   let nConn = 0, netStatus = "online";
-  const hud = () => { $("#hud").textContent = `Sessie ${code} · stap ${idx + 1}/${steps.length} · ${nConn} gsm's verbonden` + (netStatus !== "online" ? " · " + netStatus : ""); $("#nConn").textContent = nConn; };
+  const hud = () => { $("#hud").textContent = `Sessie ${code} · stap ${idx + 1}/${steps.length} · ${nConn} gsm's aangemeld` + (netStatus !== "online" ? " · " + netStatus : ""); $("#nConn").textContent = nConn; };
   handlers.onVote = c => { if (cur && cur.k === "ov" && c === cur.c) refreshVotes(true); };
   handlers.onConn = n => { nConn = n; hud(); };
   handlers.onStatus = st => { netStatus = st; hud(); };
