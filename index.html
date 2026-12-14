@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Belisia Awards</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+/* ================= INSTELLINGEN =================
+   Geen database nodig: de laptop aan de beamer is het centrale punt, de gsm's verbinden er rechtstreeks mee (WebRTC via PeerJS).
+   Optioneel: voeg hier een TURN-server toe als sommige gsm's op mobiele data geen verbinding krijgen. */
+const ICE_SERVERS = [
+  { urls: "stun:stun.l.google.com:19302" },
+  { urls: "stun:stun1.l.google.com:19302" }
+];
+/* ================================================ */
+</script>
+<style>
+:root{--gold:#e3b04b;--gold2:#ffe7a3;--gold3:#a8741e;--bg:#0b0907;--txt:#f4efe6;--mut:#b7a98f}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:var(--bg);color:var(--txt);font-family:Montserrat,Arial,sans-serif;overflow:hidden}
+.goldtxt{background:linear-gradient(180deg,#fff1c4 0%,#f0c86a 35%,#b07a22 62%,#e2b153 82%,#f7dc95 100%);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 0 18px rgba(227,176,75,.35))}
+.anton{font-family:Anton,Impact,'Arial Narrow',sans-serif;letter-spacing:.02em;text-transform:uppercase}
+.track{letter-spacing:.32em;text-transform:uppercase;font-weight:600}
+.hidden{display:none!important}
+/* ---------- presenter ---------- */
+#stage{position:fixed;inset:0;overflow:hidden}
+#bgfx{position:absolute;inset:0;width:100%;height:100%}
+.screen{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;opacity:0;transition:opacity .6s;pointer-events:none}
+.screen.on{opacity:1;pointer-events:auto}
+#vid{position:absolute;inset:0;width:100%;height:100%;background:#000;object-fit:contain;z-index:5}
+.lbl{font-size:clamp(12px,1.5vw,28px);color:var(--mut)}
+.big{font-size:clamp(40px,9vw,180px);line-height:1}
+.mid{font-size:clamp(28px,5vw,96px);line-height:1}
+.line{height:2px;width:min(60vw,1000px);background:linear-gradient(90deg,transparent,var(--gold),transparent);margin:2.2vh 0}
+/* overview */
+#ov{justify-content:flex-start;padding-top:6vh}
+#ovGrid{display:flex;flex-wrap:wrap;justify-content:center;gap:2.2vw;margin-top:4vh;max-width:94vw}
+.card{width:clamp(120px,min(15vw,24vh),290px);text-align:center;transform:translateY(30px);opacity:0;animation:rise .7s cubic-bezier(.2,.8,.2,1) forwards}
+.card .ph{aspect-ratio:3/4;border-radius:14px;padding:4px;background:linear-gradient(180deg,#fff1c4,#c58e2e 60%,#f0cf86)}
+.card .ph div{width:100%;height:100%;border-radius:11px;background:#1b160f center/cover no-repeat;display:flex;align-items:center;justify-content:center;font-family:Anton,Impact;font-size:5vw;color:#5b4a2c}
+.card .nr{margin-top:1.2vh;font-size:clamp(10px,.9vw,18px);color:var(--gold)}
+.card .nm{font-size:clamp(18px,2vw,40px);margin-top:.4vh}
+.card .ex{font-size:clamp(10px,.95vw,18px);color:var(--mut);margin-top:.5vh}
+.card .bar{height:6px;border-radius:3px;background:#2a2217;margin-top:1vh;overflow:hidden}
+.card .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#b07a22,#ffe7a3);transition:width .6s}
+@keyframes rise{to{transform:none;opacity:1}}
+#voteBar{position:absolute;left:0;right:0;bottom:0;padding:3vh 0 3.5vh;display:flex;align-items:center;justify-content:center;gap:4vw;background:linear-gradient(0deg,rgba(0,0,0,.85),transparent)}
+#qrBox{background:#fff;padding:8px;border-radius:12px;width:15vh;height:15vh;flex:none}
+#qrBox img,#qrBox canvas,#startQr img{width:100%;height:100%;image-rendering:pixelated;display:block}
+#voteInfo .cnt{font-size:clamp(34px,8vh,110px);line-height:1.05}
+#tokens{display:flex;flex-wrap:wrap;gap:8px;max-width:38vw;margin-top:1.2vh}
+#tokens span{width:16px;height:16px;border-radius:50%;border:2px solid #6b5630}
+#tokens span.on{background:radial-gradient(circle at 35% 35%,#fff4c9,#e3b04b 55%,#8a5d16);border-color:#ffe7a3;box-shadow:0 0 14px #e3b04b;animation:pop .5s}
+@keyframes pop{0%{transform:scale(2.2)}100%{transform:scale(1)}}
+#toast{position:absolute;top:4vh;right:4vw;padding:14px 26px;border:1px solid var(--gold);border-radius:40px;background:rgba(20,15,8,.85);font-size:clamp(14px,1.3vw,26px);opacity:0;transform:translateY(-20px);transition:.35s}
+#toast.show{opacity:1;transform:none}
+#allIn{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);opacity:0;pointer-events:none;transition:.5s}
+#allIn.show{opacity:1}
+/* start */
+#startQr{width:22vh;height:22vh;background:#fff;padding:12px;border-radius:14px;margin-top:3vh}
+/* reveal */
+#rv .stagewrap{position:relative;display:flex;flex-direction:column;align-items:center}
+#rvCount{font-size:clamp(80px,16vw,320px);position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);opacity:0}
+#rvWin{display:flex;align-items:center;gap:4vw;opacity:0;transform:scale(.6);transition:all .9s cubic-bezier(.2,1.4,.3,1)}
+#rvWin.show{opacity:1;transform:none}
+#rvWin .card{width:clamp(180px,min(22vw,30vh),420px);animation:none;opacity:1;transform:none}
+#rvOthers{display:flex;gap:2vw;margin-top:4vh;opacity:0;transition:opacity .8s .9s}
+#rvOthers.show{opacity:1}
+#rvOthers div{font-size:clamp(12px,1.1vw,22px);color:var(--mut)}
+#confetti{position:absolute;inset:0;pointer-events:none;z-index:20}
+/* end */
+#endGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:2.5vh 4vw;margin-top:4vh}
+#endGrid .w{text-align:center}
+#endGrid .w .c{font-size:clamp(10px,.9vw,18px);color:var(--mut)}
+#endGrid .w .n{font-size:clamp(20px,2.4vw,46px)}
+/* controls */
+#ctrl{position:fixed;right:16px;bottom:16px;z-index:50;display:flex;gap:8px;opacity:0;transition:.3s}
+body:hover #ctrl{opacity:.85}
+button{font-family:inherit;cursor:pointer}
+.btn{background:rgba(25,20,12,.9);border:1px solid #6b5630;color:var(--txt);padding:10px 16px;border-radius:10px;font-size:14px}
+.btn.gold{background:linear-gradient(180deg,#f7d98c,#c08a2c);color:#1a1208;border:0;font-weight:700}
+#hud{position:fixed;left:16px;bottom:16px;z-index:50;font-size:13px;color:#8d7f66;opacity:0;transition:.3s}
+body:hover #hud{opacity:1}
+/* setup */
+#setup{position:fixed;inset:0;z-index:100;background:radial-gradient(ellipse at 50% 30%,#2a1f10,#0b0907 70%);display:flex;align-items:center;justify-content:center;overflow:auto}
+#setup .box{width:min(640px,92vw);background:rgba(20,16,10,.9);border:1px solid #4a3b22;border-radius:18px;padding:32px}
+#setup h1{font-size:46px;text-align:center}
+#setup .row{margin-top:18px}
+#setup label{display:block;font-size:13px;color:var(--mut);margin-bottom:6px;font-weight:600}
+#setup input[type=number],#setup input[type=text]{width:100%;padding:12px;border-radius:10px;border:1px solid #4a3b22;background:#100d08;color:var(--txt);font-size:18px;font-family:inherit}
+#setup .hint{font-size:12px;color:#8d7f66;margin-top:6px;line-height:1.5}
+#setup .chk{display:flex;gap:10px;align-items:center;font-size:14px}
+#mode{font-size:12px;text-align:center;margin-top:10px;padding:8px;border-radius:8px}
+/* ---------- voter ---------- */
+#voter{position:fixed;inset:0;overflow:auto;background:radial-gradient(ellipse at 50% 0%,#2a1f10,#0b0907 65%);padding:24px 18px calc(24px + env(safe-area-inset-bottom))}
+#voter .hd{text-align:center;margin-top:8px}
+#voter .hd .t{font-size:34px}
+#vBody{margin-top:22px}
+.vopt{display:flex;align-items:center;gap:14px;width:100%;text-align:left;background:rgba(30,24,14,.9);border:1px solid #4a3b22;border-radius:14px;padding:12px;margin-bottom:12px;color:var(--txt)}
+.vopt .p{width:58px;height:74px;border-radius:9px;background:#1b160f center/cover;flex:none;border:2px solid #c58e2e;display:flex;align-items:center;justify-content:center;font-family:Anton,Impact;font-size:26px;color:#6b5630}
+.vopt .n{font-size:22px}
+.vopt .e{font-size:12px;color:var(--mut);margin-top:3px}
+.vopt:active{transform:scale(.98)}
+.vmsg{text-align:center;margin-top:12vh}
+.vmsg .i{font-size:64px}
+.vmsg p{color:var(--mut);margin-top:12px;line-height:1.5}
+#sheet{position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;align-items:flex-end;justify-content:center}
+#sheet .s{background:#15110a;border-top:1px solid var(--gold);border-radius:20px 20px 0 0;width:100%;max-width:520px;padding:26px 20px calc(26px + env(safe-area-inset-bottom));text-align:center}
+#sheet .s .n{font-size:30px;margin:10px 0 20px}
+#sheet .btn{width:100%;padding:16px;font-size:17px;margin-top:10px}
+</style>
+</head>
+<body>
+
+<!-- ================= PRESENTER ================= -->
+<div id="presenter" class="hidden">
+  <div id="stage">
+    <canvas id="bgfx"></canvas>
+    <video id="vid" class="hidden" playsinline></video>
+
+    <section class="screen" id="scStart">
+      <div class="lbl track">Belisia SV presenteert</div>
+      <div class="big anton goldtxt" id="stTitle" style="margin-top:2vh">Belisia Awards</div>
+      <div class="line"></div>
+      <div class="lbl track" style="color:var(--txt)" id="stSeason"></div>
+      <div id="startQr"></div>
+      <div class="lbl track" style="margin-top:2vh">Scan met je gsm om mee te stemmen</div>
+      <div class="lbl track" style="margin-top:1.2vh;color:var(--gold)"><span id="nConn">0</span> gsm's verbonden</div>
+    </section>
+
+    <section class="screen" id="ov">
+      <div class="lbl track" id="ovLbl"></div>
+      <div class="mid anton goldtxt" id="ovTitle" style="margin-top:1vh"></div>
+      <div id="ovGrid"></div>
+      <div id="voteBar">
+        <div id="qrBox"></div>
+        <div id="voteInfo">
+          <div class="lbl track" id="vbState">Stem nu via je gsm</div>
+          <div class="cnt anton goldtxt"><span id="vCnt">0</span><span style="font-size:.45em;opacity:.8"> / <span id="vTot">0</span> stemmen</span></div>
+          <div id="tokens"></div>
+        </div>
+      </div>
+      <div id="toast">Nieuwe stem binnen</div>
+      <div id="allIn"><div style="text-align:center"><div class="lbl track">Iedereen heeft gestemd</div><div class="mid anton goldtxt" style="margin-top:2vh">Stemming gesloten</div></div></div>
+    </section>
+
+    <section class="screen" id="scFinale">
+      <div class="lbl track">Het moment van de waarheid</div>
+      <div class="big anton goldtxt" style="margin-top:2vh">En de winnaars zijn…</div>
+    </section>
+
+    <section class="screen" id="rv">
+      <div class="lbl track" id="rvLbl"></div>
+      <div class="mid anton goldtxt" id="rvTitle" style="margin-top:1vh"></div>
+      <div class="line"></div>
+      <div class="stagewrap" style="min-height:55vh;justify-content:center">
+        <div id="rvCount" class="anton goldtxt"></div>
+        <div id="rvWin"></div>
+      </div>
+      <div id="rvOthers"></div>
+    </section>
+
+    <section class="screen" id="scEnd">
+      <div class="lbl track">Proficiat aan alle winnaars</div>
+      <div class="mid anton goldtxt" style="margin-top:1vh" id="endTitle">Belisia Awards</div>
+      <div class="line"></div>
+      <div id="endGrid"></div>
+    </section>
+
+    <canvas id="confetti"></canvas>
+  </div>
+  <div id="hud"></div>
+  <div id="ctrl">
+    <button class="btn" id="bPrev" title="Vorige (←)">◀</button>
+    <button class="btn" id="bSim" title="Simuleer een stem (S)">+ teststem</button>
+    <button class="btn" id="bFs" title="Volledig scherm (F)">⛶</button>
+    <button class="btn gold" id="bNext" title="Volgende (→ of spatie)">Volgende ▶</button>
+  </div>
+
+  <div id="setup">
+    <div class="box">
+      <div class="lbl track" style="text-align:center">Belisia SV</div>
+      <h1 class="anton goldtxt">Belisia Awards</h1>
+      <div id="mode"></div>
+      <div class="row">
+        <label>1. Showmap (video's, foto's, show.json)</label>
+        <input type="file" id="folder" webkitdirectory multiple>
+        <div class="hint" id="folderHint">Nog geen map gekozen: de show draait dan met voorbeeldgenomineerden en zonder video's.</div>
+      </div>
+      <div class="row">
+        <label>2. Aantal stemmers (spelers aanwezig)</label>
+        <input type="number" id="nVoters" min="1" max="99" value="20">
+        <div class="hint">Zodra dit aantal stemmen binnen is, sluit de stemming en gaat de show door naar de volgende rubriek.</div>
+      </div>
+      <div class="row">
+        <label>3. Sessiecode</label>
+        <input type="text" id="code" maxlength="8">
+        <div class="hint">Nieuwe code = nieuwe stemming vanaf nul.</div>
+      </div>
+      <div class="row chk"><input type="checkbox" id="optAuto" checked><label for="optAuto" style="margin:0;color:var(--txt);font-weight:500">Automatisch verder als iedereen gestemd heeft</label></div>
+      <div class="row chk"><input type="checkbox" id="optNow" checked><label for="optNow" style="margin:0;color:var(--txt);font-weight:500">Winnaar meteen tonen na elke stemming (uit = alle winnaars samen op het einde)</label></div>
+      <div class="row chk"><input type="checkbox" id="optLive"><label for="optLive" style="margin:0;color:var(--txt);font-weight:500">Tussenstand tonen tijdens het stemmen (standaard uit, zo blijft de finale spannend)</label></div>
+      <div class="row"><button class="btn gold" id="bStart" style="width:100%;padding:16px;font-size:18px">Start de show</button></div>
+      <div class="hint" style="text-align:center;margin-top:14px">Bediening: → of spatie = volgende · ← = vorige · F = volledig scherm</div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= VOTER ================= -->
+<div id="voter" class="hidden">
+  <div class="hd">
+    <div class="lbl track" style="font-size:11px">Belisia SV</div>
+    <div class="t anton goldtxt">Belisia Awards</div>
+  </div>
+  <div id="vBody"></div>
+</div>
+<div id="sheet" class="hidden"><div class="s">
+  <div class="lbl track" style="font-size:11px">Jouw stem</div>
+  <div class="n anton goldtxt" id="shName"></div>
+  <button class="btn gold" id="shOk">Bevestig mijn stem</button>
+  <button class="btn" id="shNo">Toch niet</button>
+</div></div>
+
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const params = new URLSearchParams(location.search);
+
+const DEFAULT_SHOW = {
+  title: "Belisia Awards", season: "Heenronde 2026 – 2027", intro: null, outro: null,
+  categories: [
+    ["Mooiste goal","van de heenronde"],["Leukste blunder","want ook dat is voetbal"],
+    ["Belangrijkste doelpunt","de goal die het verschil maakte"],["Mooiste save","de redding van de heenronde"],
+    ["Mooiste actie","techniek, lef en klasse"],["Belangrijkste uitslag","de match die we niet vergeten"]
+  ].map(([t,s]) => ({title:t, sub:s, video:null, nominees:[1,2,3].map(n => ({nr:n, name:"Genomineerde "+n, extra:"", photo:null}))}))
+};
+
+/* ---------------- transport: PeerJS (laptop = host, gsm = client) ---------------- */
+const PEER_PREFIX = "belisia-awards-v1-";
+function peerOpts(){
+  const h = params.get("peerhost");
+  const o = { config: { iceServers: ICE_SERVERS }, debug: 1 };
+  if (h){ const [host, port] = h.split(":"); Object.assign(o, { host, port: +port || 9000, path: "/", secure: false }); }
+  return o;
+}
+
+/* Host: keeps the current state, collects votes (one per gsm per rubriek), tells every gsm the state. */
+function createHost(code, handlers){
+  const conns = new Set(); let state = {phase:"wait", cat:-1}, peer = null;
+  const votes = {}; // cat -> Map(device -> nominee)
+  const lsKey = "awards-votes-" + code;
+  try { const saved = JSON.parse(localStorage.getItem(lsKey) || "{}"); for (const c in saved) votes[c] = new Map(Object.entries(saved[c])); } catch(e){}
+  const persist = () => { try { const o = {}; for (const c in votes) o[c] = Object.fromEntries(votes[c]); localStorage.setItem(lsKey, JSON.stringify(o)); } catch(e){} };
+  const count = () => handlers.onConn && handlers.onConn([...conns].filter(c => c.open).length);
+  function send(c, m){ try { if (c.open) c.send(m); } catch(e){} }
+  function handle(conn, d){
+    if (!d || typeof d !== "object") return;
+    if (d.t === "hello"){ send(conn, {t:"state", state}); return; }
+    if (d.t === "vote"){
+      const cat = +d.cat, dev = String(d.device || "").slice(0, 80), nom = +d.nominee;
+      let status = "ok";
+      if (state.phase !== "vote" || state.cat !== cat) status = "closed";
+      else if (!state.nominees || !state.nominees.some(n => n.nr === nom)) status = "closed";
+      else if ((votes[cat] = votes[cat] || new Map()).has(dev)) status = "dup";
+      else { votes[cat].set(dev, nom); persist(); handlers.onVote && handlers.onVote(cat); }
+      send(conn, {t:"ack", id:d.id, status, cat});
+    }
+  }
+  function start(){
+    return new Promise((resolve, reject) => {
+      let tries = 0, done = false;
+      const fail = msg => { if (!done){ done = true; reject(new Error(msg)); } };
+      const timer = setTimeout(() => fail("Geen verbinding met de PeerJS-server. Controleer het internet van de laptop."), 25000);
+      const make = () => {
+        if (typeof Peer !== "function") return fail("PeerJS kon niet laden (geen internet?).");
+        peer = new Peer(PEER_PREFIX + code, peerOpts());
+        peer.on("open", () => { if (!done){ done = true; clearTimeout(timer); resolve(); } handlers.onStatus && handlers.onStatus("online"); });
+        peer.on("error", e => {
+          if (e.type === "unavailable-id"){ peer.destroy(); if (tries++ < 8) setTimeout(make, 3000); else fail("Sessiecode is al in gebruik op een ander toestel. Kies een andere code."); return; }
+          handlers.onStatus && handlers.onStatus("fout: " + e.type); console.warn(e);
+        });
+        peer.on("disconnected", () => { handlers.onStatus && handlers.onStatus("herverbinden…"); setTimeout(() => { try { if (!peer.destroyed) peer.reconnect(); } catch(e){} }, 1500); });
+        peer.on("connection", conn => {
+          conns.add(conn);
+          conn.on("open", () => { send(conn, {t:"state", state}); count(); });
+          conn.on("data", d => handle(conn, d));
+          conn.on("close", () => { conns.delete(conn); count(); });
+          conn.on("error", () => { conns.delete(conn); count(); });
+        });
+      };
+      make();
+    });
+  }
+  return {
+    start, votes,
+    setState(s){ state = s; conns.forEach(c => send(c, {t:"state", state})); },
+    addLocal(cat, dev, nom){ (votes[cat] = votes[cat] || new Map()).set(dev, nom); persist(); },
+  };
+}
+
+/* Client (gsm) */
+function createClient(code, handlers){
+  let peer = null, conn = null, retryT = null, seq = 0; const waiting = {};
+  function retry(ms){ clearTimeout(retryT); retryT = setTimeout(connect, ms || 3000); }
+  function connect(){
+    clearTimeout(retryT);
+    if (!peer || peer.destroyed){
+      if (typeof Peer !== "function"){ handlers.onStatus("offline"); return retry(4000); }
+      peer = new Peer(undefined, peerOpts());
+      peer.on("open", connect);
+      peer.on("error", e => { if (e.type === "peer-unavailable") handlers.onStatus("nohost"); else handlers.onStatus("offline"); retry(3000); });
+      peer.on("disconnected", () => { try { peer.reconnect(); } catch(e){} });
+      return;
+    }
+    if (!peer.open) return retry(2000);
+    try { if (conn) conn.close(); } catch(e){}
+    conn = peer.connect(PEER_PREFIX + code, { reliable: true });
+    const watchdog = setTimeout(() => { if (!conn.open){ handlers.onStatus("offline"); connect(); } }, 9000);
+    conn.on("open", () => { clearTimeout(watchdog); handlers.onStatus("online"); conn.send({t:"hello"}); });
+    conn.on("data", d => {
+      if (d && d.t === "state") handlers.onState(d.state);
+      if (d && d.t === "ack" && waiting[d.id]){ waiting[d.id](d.status); delete waiting[d.id]; }
+    });
+    conn.on("close", () => { handlers.onStatus("offline"); retry(2000); });
+    conn.on("error", () => { handlers.onStatus("offline"); retry(2000); });
+  }
+  return {
+    connect,
+    vote(cat, device, nominee){
+      return new Promise((res, rej) => {
+        if (!conn || !conn.open) return rej(new Error("offline"));
+        const id = ++seq; waiting[id] = res;
+        conn.send({t:"vote", id, cat, device, nominee});
+        setTimeout(() => { if (waiting[id]){ delete waiting[id]; rej(new Error("timeout")); } }, 7000);
+      });
+    }
+  };
+}
+
+function voteUrl(code){ const u = new URL(location.href); u.search = "?stem=" + encodeURIComponent(code); u.hash = ""; return u.toString(); }
+function qr(el, text){
+  if (typeof qrcode !== "function"){ el.textContent = text; el.style.fontSize = "10px"; return; }
+  const q = qrcode(0, "M"); q.addData(text); q.make();
+  el.innerHTML = q.createImgTag(8, 0);
+}
+function randCode(){ const a = "ABCDEFGHJKLMNPQRSTUVWXYZ"; let s = ""; for (let i = 0; i < 5; i++) s += a[Math.floor(Math.random() * a.length)]; return s; }
+
+/* ====================================================================== */
+/* =============================== VOTER ================================ */
+/* ====================================================================== */
+async function startVoter(code){
+  $("#voter").classList.remove("hidden");
+  const body = $("#vBody");
+  let device;
+  const store = params.has("test") ? sessionStorage : localStorage; // ?test: elk tabblad = aparte stemmer
+  try { device = store.getItem("awards-device"); if (!device){ device = (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now()); store.setItem("awards-device", device); } }
+  catch(e){ device = String(Math.random()).slice(2); }
+  const votedKey = c => "awards-voted-" + code + "-" + c;
+  const hasVoted = c => { try { return !!store.getItem(votedKey(c)); } catch(e){ return false; } };
+  let state = null, pending = null, busy = false;
+
+  function msg(icon, title, text){ body.innerHTML = `<div class="vmsg"><div class="i">${icon}</div><div class="mid anton goldtxt" style="font-size:34px;margin-top:10px">${esc(title)}</div><p>${esc(text)}</p></div>`; }
+  function render(){
+    if (!state || state.phase !== "vote"){
+      if (state && (state.phase === "finale" || state.phase === "reveal")) return msg("🏆", "Kijk naar het scherm", "De winnaar wordt bekendgemaakt!");
+      return msg("⏳", "Even wachten", "De stemming voor de volgende rubriek opent zo meteen. Hou deze pagina open.");
+    }
+    if (hasVoted(state.cat)) return msg("✅", "Gestemd!", "Je stem voor " + state.title + " is anoniem geregistreerd. Wacht op de volgende rubriek.");
+    body.innerHTML = `<div class="lbl track" style="text-align:center;font-size:11px">Rubriek ${state.cat + 1} / ${state.total}</div>
+      <div class="anton goldtxt" style="text-align:center;font-size:34px;margin:6px 0 18px">${esc(state.title)}</div>
+      <div id="opts"></div><p class="lbl" style="text-align:center;font-size:12px;margin-top:8px;letter-spacing:0">Je hebt één stem. Niemand ziet wie op wie stemt.</p>`;
+    const opts = $("#opts");
+    state.nominees.forEach(n => {
+      const b = document.createElement("button"); b.className = "vopt";
+      b.innerHTML = `<div class="p">${esc(n.nr)}</div><div><div class="n anton">${esc(n.name)}</div>${n.extra ? `<div class="e">${esc(n.extra)}</div>` : ""}</div>`;
+      b.onclick = () => { pending = n; $("#shName").textContent = n.name; $("#sheet").classList.remove("hidden"); };
+      opts.appendChild(b);
+    });
+  }
+  $("#shNo").onclick = () => { pending = null; $("#sheet").classList.add("hidden"); };
+  $("#shOk").onclick = async () => {
+    if (!pending || busy) return; busy = true;
+    const cat = state.cat, n = pending;
+    try {
+      const r = await client.vote(cat, device, n.nr);
+      if (r === "ok" || r === "dup"){ try { store.setItem(votedKey(cat), String(n.nr)); } catch(e){} }
+      $("#sheet").classList.add("hidden"); pending = null;
+      if (r === "closed") msg("🔒", "Te laat", "De stemming voor deze rubriek is al gesloten.");
+      else render();
+    } catch(e){ $("#sheet").classList.add("hidden"); msg("⚠️", "Oeps", "Je stem kon niet verstuurd worden. Controleer je internet en probeer opnieuw."); setTimeout(render, 2500); }
+    busy = false;
+  };
+
+  const apply = s => {
+    if (JSON.stringify(s) === JSON.stringify(state)) return;
+    const prev = state; state = s;
+    if (!$("#sheet").classList.contains("hidden")){
+      if (prev && s.phase === "vote" && s.cat === prev.cat) return; // keep the confirm sheet open
+      $("#sheet").classList.add("hidden"); pending = null;
+    }
+    render();
+  };
+  let everOnline = false;
+  const client = createClient(code, {
+    onState: apply,
+    onStatus: st => {
+      if (st === "online"){ everOnline = true; return; }
+      if (busy) return;
+      if (st === "nohost") msg("⏳", "Nog even geduld", "De show is nog niet gestart. Deze pagina verbindt vanzelf zodra het scherm klaar is.");
+      else if (!everOnline || !state) msg("📡", "Verbinden…", "Even geduld, we zoeken het scherm.");
+    }
+  });
+  msg("📡", "Verbinden…", "Even geduld, we zoeken het scherm.");
+  client.connect();
+}
+
+/* ====================================================================== */
+/* ============================= PRESENTER ============================== */
+/* ====================================================================== */
+async function startPresenter(){
+  $("#presenter").classList.remove("hidden");
+  $("#mode").textContent = "Geen database nodig: de gsm's verbinden rechtstreeks met deze laptop. Laat deze pagina open tijdens de hele show.";
+  $("#mode").style.background = "#14301a";
+  let lastCode = ""; try { lastCode = localStorage.getItem("awards-lastcode") || ""; } catch(e){}
+  $("#code").value = randCode();
+  if (lastCode){ const h = document.createElement("div"); h.className = "hint"; h.innerHTML = `Vorige sessie: <b>${esc(lastCode)}</b>. Vul die code in om verder te gaan met de stemmen van toen (bv. na een herstart van de browser).`; $("#code").after(h); }
+
+  /* ---- show folder ---- */
+  let SHOW = JSON.parse(JSON.stringify(DEFAULT_SHOW));
+  const media = {};
+  $("#folder").onchange = async e => {
+    const files = [...e.target.files];
+    for (const f of files){ const rel = f.webkitRelativePath.split("/").slice(1).join("/"); media[rel] = URL.createObjectURL(f); media[rel + "::file"] = f; }
+    const sj = files.find(f => f.webkitRelativePath.split("/").slice(1).join("/") === "show.json");
+    if (!sj){ $("#folderHint").textContent = "Geen show.json gevonden in deze map."; return; }
+    try { SHOW = JSON.parse(await sj.text()); $("#folderHint").textContent = `Geladen: ${SHOW.categories.length} rubrieken, ${SHOW.categories.reduce((a,c)=>a+c.nominees.length,0)} genomineerden, ${files.filter(f=>/\.(mp4|mov|webm)$/i.test(f.name)).length} video's.`; }
+    catch(err){ $("#folderHint").textContent = "show.json kon niet gelezen worden: " + err.message; }
+  };
+  const M = p => (p && media[p]) || null;
+
+  $("#bStart").onclick = async () => {
+    const code = ($("#code").value || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "") || randCode();
+    try { localStorage.setItem("awards-lastcode", code); } catch(e){}
+    const handlers = {};
+    const host = createHost(code, {onVote: c => handlers.onVote && handlers.onVote(c), onConn: n => handlers.onConn && handlers.onConn(n), onStatus: st => handlers.onStatus && handlers.onStatus(st)});
+    $("#bStart").disabled = true; $("#bStart").textContent = "Verbinden…";
+    try { await host.start(); }
+    catch(e){ alert(e.message || e); $("#bStart").disabled = false; $("#bStart").textContent = "Start de show"; return; }
+    $("#setup").classList.add("hidden");
+    try { document.documentElement.requestFullscreen && await document.documentElement.requestFullscreen(); } catch(e){}
+    runShow(code, host, handlers, SHOW, M, +$("#nVoters").value || 1, $("#optAuto").checked, $("#optLive").checked, $("#optNow").checked);
+  };
+}
+
+function runShow(code, host, handlers, SHOW, M, nVoters, autoNext, showLive, revealNow){
+  const cats = SHOW.categories, N = cats.length;
+  $("#stTitle").textContent = SHOW.title || "Belisia Awards";
+  $("#endTitle").textContent = SHOW.title || "Belisia Awards";
+  $("#stSeason").textContent = SHOW.season || "";
+  const url = voteUrl(code);
+  qr($("#startQr"), url); qr($("#qrBox"), url);
+  $("#vTot").textContent = nVoters;
+
+  /* votes (kept by the host) */
+  const votes = host.votes;
+  let nConn = 0, netStatus = "online";
+  const hud = () => { $("#hud").textContent = `Sessie ${code} · stap ${idx + 1}/${steps.length} · ${nConn} gsm's verbonden` + (netStatus !== "online" ? " · " + netStatus : ""); $("#nConn").textContent = nConn; };
+  handlers.onVote = c => { if (cur && cur.k === "ov" && c === cur.c) refreshVotes(true); };
+  handlers.onConn = n => { nConn = n; hud(); };
+  handlers.onStatus = st => { netStatus = st; hud(); };
+  const setState = st => host.setState(Object.assign({total:N}, st));
+
+  /* step list */
+  const steps = [{k:"start"}];
+  if (SHOW.intro) steps.push({k:"video", src:SHOW.intro});
+  cats.forEach((c, i) => { if (c.video) steps.push({k:"video", src:c.video, c:i}); steps.push({k:"ov", c:i}); if (revealNow) steps.push({k:"rv", c:i}); });
+  if (!revealNow){ steps.push({k:"finale"}); cats.forEach((c, i) => steps.push({k:"rv", c:i})); }
+  steps.push({k:"end"});
+  if (SHOW.outro) steps.push({k:"video", src:SHOW.outro});
+
+  let idx = -1, cur = null, closing = null;
+  const vid = $("#vid");
+  vid.onended = () => go(1);
+
+  function showScreen(id){ document.querySelectorAll(".screen").forEach(s => s.classList.toggle("on", s.id === id)); }
+  function photoStyle(n){ const u = M(n.photo); return u ? `style="background-image:url('${u}')"` : ""; }
+  function cardHtml(n, i, extraHtml){
+    const u = M(n.photo);
+    return `<div class="card" style="animation-delay:${0.15 + i * 0.12}s"><div class="ph"><div ${photoStyle(n)}>${u ? "" : esc(n.nr)}</div></div>
+      <div class="nr track">Nominatie ${esc(n.nr)}</div><div class="nm anton goldtxt">${esc(n.name)}</div>${n.extra ? `<div class="ex">${esc(n.extra)}</div>` : ""}${extraHtml || ""}</div>`;
+  }
+
+  function refreshVotes(fresh){
+    if (!cur || cur.k !== "ov") return;
+    const m = votes[cur.c] || new Map(), n = m.size;
+    $("#vCnt").textContent = n;
+    const tk = $("#tokens");
+    while (tk.children.length < Math.max(nVoters, n)) tk.appendChild(document.createElement("span"));
+    [...tk.children].forEach((s, i) => { const on = i < n; if (on && !s.classList.contains("on")) s.classList.add("on"); if (!on) s.classList.remove("on"); });
+    if (showLive){
+      const nom = cats[cur.c].nominees;
+      nom.forEach((x, i) => { const cnt = [...m.values()].filter(v => v === x.nr).length; const bar = document.querySelector(`#ovGrid .card:nth-child(${i + 1}) .bar i`); if (bar) bar.style.width = (n ? cnt / n * 100 : 0) + "%"; });
+    }
+    if (fresh){ const t = $("#toast"); t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 1400); sfx.ping(); }
+    if (n >= nVoters && !closing){
+      $("#vbState").textContent = "Iedereen heeft gestemd";
+      $("#allIn").classList.add("show"); sfx.hit();
+      setState({phase:"wait", cat:cur.c, total:N});
+      if (autoNext) closing = setTimeout(() => { closing = null; go(1); }, 3500);
+      else closing = true;
+    }
+  }
+
+  function tally(c){
+    const m = votes[c] || new Map(), counts = {};
+    cats[c].nominees.forEach(n => counts[n.nr] = 0);
+    for (const v of m.values()) counts[v] = (counts[v] || 0) + 1;
+    const total = m.size, max = Math.max(0, ...Object.values(counts));
+    const winners = max > 0 ? cats[c].nominees.filter(n => counts[n.nr] === max) : [];
+    return {counts, total, max, winners};
+  }
+
+  function enter(s){
+    cur = s; if (closing && closing !== true) clearTimeout(closing); closing = null;
+    $("#allIn").classList.remove("show"); confetti.stop();
+    rvTimers.forEach(clearTimeout); rvTimers = []; $("#rvCount").textContent = "";
+    vid.pause(); vid.classList.add("hidden");
+    hud();
+    if (s.k === "start"){ showScreen("scStart"); setState({phase:"wait", cat:-1, total:N}); }
+    else if (s.k === "video"){
+      const u = M(s.src); if (!u){ return go(1); }
+      showScreen(null); vid.src = u; vid.classList.remove("hidden"); vid.currentTime = 0; vid.play().catch(()=>{});
+      setState({phase:"wait", cat:s.c ?? -1, total:N});
+    }
+    else if (s.k === "ov"){
+      const c = cats[s.c];
+      $("#ovLbl").textContent = `Rubriek ${s.c + 1} / ${N} · De genomineerden`;
+      $("#ovTitle").textContent = c.title;
+      $("#ovGrid").innerHTML = c.nominees.map((n, i) => cardHtml(n, i, showLive ? `<div class="bar"><i></i></div>` : "")).join("");
+      $("#tokens").innerHTML = ""; $("#vbState").textContent = "Stem nu via je gsm";
+      showScreen("ov");
+      const done = (votes[s.c] || new Map()).size >= nVoters;
+      if (!done) setState({phase:"vote", cat:s.c, total:N, title:c.title, nominees:c.nominees.map(n => ({nr:n.nr, name:n.name, extra:n.extra || ""}))});
+      refreshVotes(false);
+    }
+    else if (s.k === "finale"){ showScreen("scFinale"); sfx.hit(); setState({phase:"finale", cat:-1, total:N}); }
+    else if (s.k === "rv"){ setState({phase:"reveal", cat:s.c}); reveal(s.c); }
+    else if (s.k === "end"){
+      $("#endGrid").innerHTML = cats.map((c, i) => { const t = tally(i); return `<div class="w"><div class="c track">${esc(c.title)}</div><div class="n anton goldtxt">${t.winners.length ? t.winners.map(w => esc(w.name)).join(" & ") : "—"}</div></div>`; }).join("");
+      showScreen("scEnd"); confetti.start(); sfx.hit();
+    }
+  }
+
+  let rvTimers = [];
+  function reveal(c){
+    rvTimers.forEach(clearTimeout); rvTimers = [];
+    const t = tally(c), cat = cats[c];
+    $("#rvLbl").textContent = `De winnaar · rubriek ${c + 1} / ${N}`;
+    $("#rvTitle").textContent = cat.title;
+    $("#rvWin").className = ""; $("#rvWin").innerHTML = ""; $("#rvOthers").className = ""; $("#rvOthers").innerHTML = "";
+    showScreen("rv");
+    const cd = $("#rvCount");
+    const step = (txt, at) => rvTimers.push(setTimeout(() => { cd.textContent = txt; cd.animate([{opacity:0, transform:"translate(-50%,-50%) scale(1.6)"},{opacity:1, transform:"translate(-50%,-50%) scale(1)", offset:.3},{opacity:0, transform:"translate(-50%,-50%) scale(.8)"}], {duration:900, easing:"ease-out"}); sfx.tick(); }, at));
+    sfx.riser(3.3);
+    step("3", 300); step("2", 1300); step("1", 2300);
+    rvTimers.push(setTimeout(() => {
+      const pct = n => t.total ? Math.round(t.counts[n.nr] / t.total * 100) : 0;
+      if (!t.winners.length){ $("#rvWin").innerHTML = `<div class="mid anton goldtxt">Geen stemmen</div>`; }
+      else $("#rvWin").innerHTML = t.winners.map((w, i) => cardHtml(w, i, `<div class="ex" style="color:var(--gold2);font-size:clamp(14px,1.3vw,26px);margin-top:1.2vh">${t.counts[w.nr]} stemmen · ${pct(w)}%</div>`)).join("") + (t.winners.length > 1 ? `<div class="mid anton goldtxt" style="position:absolute;top:-8vh;left:50%;transform:translateX(-50%);font-size:4vw">Ex aequo!</div>` : "");
+      $("#rvWin").classList.add("show");
+      const others = cat.nominees.filter(n => !t.winners.includes(n)).sort((a, b) => t.counts[b.nr] - t.counts[a.nr]);
+      $("#rvOthers").innerHTML = others.map(n => `<div>${esc(n.name)} · ${t.counts[n.nr]} stem${t.counts[n.nr] === 1 ? "" : "men"}</div>`).join("<div>·</div>");
+      $("#rvOthers").classList.add("show");
+      confetti.burst(); sfx.hit();
+    }, 3300));
+  }
+
+  function go(d){
+    const ni = Math.max(0, Math.min(steps.length - 1, idx + d));
+    if (ni === idx && d !== 0) return;
+    idx = ni; enter(steps[idx]);
+  }
+  window._show = { go, steps, votes, get idx(){ return idx; } };
+
+  $("#bNext").onclick = () => go(1);
+  $("#bPrev").onclick = () => go(-1);
+  $("#bFs").onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+  $("#bSim").onclick = simVote; if (!params.has("test")) $("#bSim").classList.add("hidden");
+  async function simVote(){
+    if (!cur || cur.k !== "ov") return;
+    const c = cats[cur.c], n = c.nominees[Math.floor(Math.random() * c.nominees.length)];
+    const dev = "test-" + Math.random().toString(36).slice(2);
+    host.addLocal(cur.c, dev, n.nr); refreshVotes(true);
+  }
+  document.addEventListener("keydown", e => {
+    if (e.target.tagName === "INPUT") return;
+    if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown"){ e.preventDefault(); go(1); }
+    else if (e.key === "ArrowLeft" || e.key === "PageUp"){ go(-1); }
+    else if (e.key === "f" || e.key === "F"){ $("#bFs").click(); }
+    else if ((e.key === "s" || e.key === "S") && params.has("test")){ simVote(); }
+  });
+  go(1);
+  bg.start();
+}
+
+/* ---------------- background fx: spotlights + gold dust ---------------- */
+const bg = (() => {
+  let cv, ctx, W, H, P = [], run = false;
+  function size(){ cv = $("#bgfx"); W = cv.width = innerWidth; H = cv.height = innerHeight; ctx = cv.getContext("2d"); }
+  function start(){
+    size(); addEventListener("resize", size);
+    for (let i = 0; i < 140; i++) P.push({x:Math.random(), y:Math.random(), s:15 + Math.random() * 55, r:.6 + Math.random() * 1.8, p:Math.random() * 6.3, tw:.6 + Math.random() * 1.6});
+    if (!run){ run = true; requestAnimationFrame(f); }
+  }
+  function f(ts){
+    const t = ts / 1000;
+    const g = ctx.createRadialGradient(W / 2, H * .45, 0, W / 2, H * .45, Math.max(W, H) * .7);
+    g.addColorStop(0, "#3a2a14"); g.addColorStop(.55, "#120e09"); g.addColorStop(1, "#080706");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    ctx.globalCompositeOperation = "lighter";
+    [[.22, .3, .45], [.78, -.3, .38], [.5, 0, .3]].forEach(([px, base, sp], i) => {
+      const a = base + .22 * Math.sin(t * sp * 2 * Math.PI / 3 + i * 1.7);
+      ctx.save(); ctx.translate(px * W, -20); ctx.rotate(a);
+      const lg = ctx.createLinearGradient(0, 0, 0, H * 1.2);
+      lg.addColorStop(0, "rgba(255,200,110,.20)"); lg.addColorStop(1, "rgba(255,200,110,0)");
+      ctx.fillStyle = lg; ctx.beginPath(); ctx.moveTo(-10, 0); ctx.lineTo(10, 0); ctx.lineTo(H * .28, H * 1.2); ctx.lineTo(-H * .28, H * 1.2); ctx.closePath(); ctx.fill(); ctx.restore();
+    });
+    for (const q of P){
+      const y = ((q.y * H - q.s * t) % H + H) % H, x = (q.x * W + Math.sin(t * .5 + q.p) * 10);
+      const b = .45 + .45 * Math.sin(t * q.tw * 3 + q.p);
+      ctx.fillStyle = `rgba(255,205,120,${b})`; ctx.beginPath(); ctx.arc(x, y, q.r, 0, 6.283); ctx.fill();
+    }
+    ctx.globalCompositeOperation = "source-over";
+    if (run) requestAnimationFrame(f);
+  }
+  return { start };
+})();
+
+/* ---------------- confetti ---------------- */
+const confetti = (() => {
+  let cv, ctx, parts = [], raf = null, loop = false;
+  function init(){ cv = $("#confetti"); cv.width = innerWidth; cv.height = innerHeight; ctx = cv.getContext("2d"); }
+  function spawn(n){ const cols = ["#ffe7a3", "#e3b04b", "#b07a22", "#fff", "#f0c86a"]; for (let i = 0; i < n; i++) parts.push({x:cv.width / 2 + (Math.random() - .5) * 200, y:cv.height * .45, vx:(Math.random() - .5) * 26, vy:-Math.random() * 24 - 6, r:Math.random() * 6.3, vr:(Math.random() - .5) * .3, w:6 + Math.random() * 8, h:10 + Math.random() * 12, c:cols[i % cols.length], life:0}); }
+  function f(){
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    if (loop && Math.random() < .5) parts.push({x:Math.random() * cv.width, y:-20, vx:(Math.random() - .5) * 2, vy:2 + Math.random() * 3, r:Math.random() * 6, vr:(Math.random() - .5) * .2, w:6 + Math.random() * 6, h:10 + Math.random() * 10, c:["#ffe7a3", "#e3b04b", "#fff"][Math.floor(Math.random() * 3)], life:0});
+    parts = parts.filter(p => p.y < cv.height + 40 && p.life < 600);
+    for (const p of parts){ p.vy += .45; p.vx *= .985; p.vy = Math.min(p.vy, 7); p.x += p.vx; p.y += p.vy; p.r += p.vr; p.life++; ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r); ctx.fillStyle = p.c; ctx.fillRect(-p.w / 2, -p.h / 2 * Math.abs(Math.cos(p.life * .1)), p.w, p.h * Math.abs(Math.cos(p.life * .1))); ctx.restore(); }
+    raf = (parts.length || loop) ? requestAnimationFrame(f) : null;
+  }
+  return {
+    burst(){ init(); spawn(260); if (!raf) raf = requestAnimationFrame(f); },
+    start(){ init(); loop = true; spawn(200); if (!raf) raf = requestAnimationFrame(f); },
+    stop(){ loop = false; parts = []; }
+  };
+})();
+
+/* ---------------- sound fx (WebAudio, no files) ---------------- */
+const sfx = (() => {
+  let ac = null;
+  const A = () => { if (!ac){ try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch(e){} } if (ac && ac.state === "suspended") ac.resume(); return ac; };
+  addEventListener("pointerdown", A, {once:true}); addEventListener("keydown", A, {once:true});
+  function noise(dur){ const a = A(), b = a.createBuffer(1, a.sampleRate * dur, a.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; const s = a.createBufferSource(); s.buffer = b; return s; }
+  return {
+    hit(){ const a = A(); if (!a) return; const t = a.currentTime, o = a.createOscillator(), g = a.createGain(); o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(35, t + .5); g.gain.setValueAtTime(.9, t); g.gain.exponentialRampToValueAtTime(.001, t + 1.8); o.connect(g).connect(a.destination); o.start(t); o.stop(t + 1.9);
+      const n = noise(1.5), f = a.createBiquadFilter(), g2 = a.createGain(); f.type = "highpass"; f.frequency.value = 3000; g2.gain.setValueAtTime(.25, t); g2.gain.exponentialRampToValueAtTime(.001, t + 1.4); n.connect(f).connect(g2).connect(a.destination); n.start(t); },
+    ping(){ const a = A(); if (!a) return; const t = a.currentTime; [1318.5, 1975.5].forEach((fr, i) => { const o = a.createOscillator(), g = a.createGain(); o.type = "sine"; o.frequency.value = fr; g.gain.setValueAtTime(0, t + i * .07); g.gain.linearRampToValueAtTime(.12, t + i * .07 + .01); g.gain.exponentialRampToValueAtTime(.001, t + i * .07 + .6); o.connect(g).connect(a.destination); o.start(t + i * .07); o.stop(t + i * .07 + .7); }); },
+    tick(){ const a = A(); if (!a) return; const t = a.currentTime, o = a.createOscillator(), g = a.createGain(); o.frequency.setValueAtTime(90, t); o.frequency.exponentialRampToValueAtTime(40, t + .2); g.gain.setValueAtTime(.7, t); g.gain.exponentialRampToValueAtTime(.001, t + .35); o.connect(g).connect(a.destination); o.start(t); o.stop(t + .4); },
+    riser(d){ const a = A(); if (!a) return; const t = a.currentTime, n = noise(d), f = a.createBiquadFilter(), g = a.createGain(); f.type = "bandpass"; f.Q.value = 2; f.frequency.setValueAtTime(300, t); f.frequency.exponentialRampToValueAtTime(6000, t + d); g.gain.setValueAtTime(.001, t); g.gain.exponentialRampToValueAtTime(.35, t + d); n.connect(f).connect(g).connect(a.destination); n.start(t); n.stop(t + d); }
+  };
+})();
+
+/* ---------------- boot ---------------- */
+if (params.get("stem")) startVoter(params.get("stem").toUpperCase());
+else startPresenter();
+</script>
+</body>
+</html>
