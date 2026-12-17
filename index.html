@@ -389,12 +389,13 @@ async function relayPost(topic, obj){
   if (!r.ok) throw new Error("relay " + r.status);
 }
 function relaySub(topic, since, onMsg, onStatus){
-  let es = null, lastId = null, dead = false;
+  let es = null, lastId = null, dead = false, fails = 0, timer = null;
   const open = () => {
     if (dead) return;
+    clearTimeout(timer);
     const s = lastId ? lastId : since;
     es = new EventSource(RELAY + "/" + topic + "/sse?since=" + encodeURIComponent(s));
-    es.onopen = () => onStatus && onStatus("online");
+    es.onopen = () => { fails = 0; onStatus && onStatus("online"); };
     es.onmessage = e => {
       let m; try { m = JSON.parse(e.data); } catch(err){ return; }
       if (m.event && m.event !== "message") return;
@@ -404,7 +405,10 @@ function relaySub(topic, since, onMsg, onStatus){
     };
     es.onerror = () => {
       onStatus && onStatus("herverbinden…");
-      if (es.readyState === 2){ es.close(); setTimeout(open, 3000); } // closed: reopen ourselves
+      // Altijd zelf (rustig) herverbinden: oplopende wachttijd + spreiding, zodat we het tussenstation niet overbelasten
+      es.close(); fails++;
+      const delay = Math.min(30000, 4000 * Math.pow(1.7, fails - 1)) * (0.75 + Math.random() * 0.5);
+      timer = setTimeout(open, delay);
     };
   };
   open();
@@ -473,7 +477,7 @@ function createClient(code, key, device, handlers){
       let lastErr;
       for (let i = 0; i < 3; i++){
         try { await relayPost(T + "-v", {t:"vote", device:dev, cat, nominee}); return "ok"; }
-        catch(e){ lastErr = e; await new Promise(r => setTimeout(r, 1200)); }
+        catch(e){ lastErr = e; await new Promise(r => setTimeout(r, 2500 * (i + 1))); }
       }
       throw lastErr;
     }
