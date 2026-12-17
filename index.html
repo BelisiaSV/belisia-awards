@@ -198,7 +198,8 @@ body:hover #hud{opacity:1}
       <div class="line"></div>
       <div class="lbl track" style="color:var(--txt)" id="stSeason"></div>
       <div id="startQr"></div>
-      <div class="lbl track" style="margin-top:2vh">Scan met je gsm om mee te stemmen</div>
+      <div class="lbl track" style="margin-top:2vh">Scan de QR-code of open de link uit WhatsApp</div>
+      <div class="anton" style="margin-top:1.4vh;font-size:clamp(20px,2.6vw,52px);color:var(--txt)">CODE: <span class="goldtxt joinCodeTxt" style="letter-spacing:.12em"></span></div>
       <div class="lbl track" style="margin-top:1.2vh;color:var(--gold)"><span id="nConn">0</span> gsm's aangemeld</div>
     </section>
 
@@ -210,6 +211,7 @@ body:hover #hud{opacity:1}
         <div id="qrBox"></div>
         <div id="voteInfo">
           <div class="lbl track" id="vbState">Stem nu via je gsm</div>
+          <div class="lbl track" style="margin-top:.6vh">Code <span class="goldtxt anton joinCodeTxt" style="font-size:1.6em;letter-spacing:.12em"></span></div>
           <div class="cnt anton goldtxt"><span id="vCnt">0</span><span style="font-size:.45em;opacity:.8"> / <span id="vTot">0</span> stemmen</span></div>
           <div id="tokens"></div>
         </div>
@@ -319,6 +321,8 @@ body:hover #hud{opacity:1}
             <label class="lab">Aantal stemmers (spelers aanwezig)</label><input type="number" id="nVoters" min="1" max="99" value="20">
             <label class="lab">Sessiecode</label><input type="text" id="code" maxlength="8">
             <div class="hint" id="codeHint">Nieuwe code = nieuwe stemming vanaf nul.</div>
+            <div class="row2" style="margin-top:10px"><button class="btn gold" id="waShare">📲 Deel link via WhatsApp</button><button class="btn" id="waCopy">Tekst kopiëren</button></div>
+            <div class="hint" id="waHint">De spelers openen de link en vullen de code in die op het scherm verschijnt. Je kunt de link dus vooraf al doorsturen.</div>
             <div class="chk"><input type="checkbox" id="optAuto" checked><label for="optAuto">Automatisch verder als iedereen gestemd heeft</label></div>
             <div class="chk"><input type="checkbox" id="optNow" checked><label for="optNow">Winnaar meteen tonen na elke stemming (uit = alle winnaars samen op het einde)</label></div>
             <div class="chk"><input type="checkbox" id="optLive"><label for="optLive">Tussenstand tonen tijdens het stemmen</label></div>
@@ -363,6 +367,7 @@ body:hover #hud{opacity:1}
     <div class="t anton goldtxt">Belisia Awards</div>
   </div>
   <div id="vBody"></div>
+  <p style="text-align:center;margin-top:28px"><a id="otherCode" href="?stem" style="color:#8d7f66;font-size:12px">Andere code invullen</a></p>
 </div>
 <div id="sheet" class="hidden"><div class="s">
   <div class="lbl track" style="font-size:11px">Jouw stem</div>
@@ -493,6 +498,7 @@ function createClient(code, key, device, handlers){
   };
 }
 
+function joinUrl(){ const u = new URL(location.href); u.search = "?stem"; u.hash = ""; return u.toString(); }
 function voteUrl(code, key){ const u = new URL(location.href); const rl = params.get("relay"); u.search = "?stem=" + encodeURIComponent(code) + "&k=" + encodeURIComponent(key) + (rl ? "&relay=" + encodeURIComponent(rl) : ""); u.hash = ""; return u.toString(); }
 function qr(el, text){
   if (typeof qrcode !== "function"){ el.textContent = text; el.style.fontSize = "10px"; return; }
@@ -557,7 +563,7 @@ async function startVoter(code){
     render();
   };
   let everOnline = false;
-  const client = createClient(code, params.get("k") || "", device, {
+  const client = createClient(code, params.get("k") || "open", device, {
     onState: apply,
     onStatus: st => {
       if (st === "online"){ everOnline = true; return; }
@@ -744,6 +750,11 @@ async function startPresenter(){
 
   renderPlayers();
 
+  /* ---- WhatsApp ---- */
+  const waText = () => `🏆 *Belisia Awards* – stem mee vanavond!\n\n1. Open deze link: ${joinUrl()}\n2. Vul de code in die op het scherm staat${$("#code").value.trim() ? ": *" + $("#code").value.trim().toUpperCase() + "*" : ""}\n\nJe stem is anoniem. Eén stem per rubriek 🗳️`;
+  $("#waShare").onclick = () => window.open("https://wa.me/?text=" + encodeURIComponent(waText()), "_blank");
+  $("#waCopy").onclick = async () => { try { await navigator.clipboard.writeText(waText()); $("#waHint").textContent = "✓ Gekopieerd, plak het in je WhatsApp-groep."; } catch(e){ prompt("Kopieer deze tekst:", waText()); } };
+
   /* ---- start ---- */
   $("#bStart").onclick = async () => {
     // bouw de show
@@ -762,7 +773,7 @@ async function startPresenter(){
     const code = ($("#code").value || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "") || randCode();
     try { localStorage.setItem("awards-lastcode", code); } catch(e){}
     const handlers = {};
-    let key; try { key = localStorage.getItem("awards-key-" + code); if (!key){ key = Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6); localStorage.setItem("awards-key-" + code, key); } } catch(e){ key = Math.random().toString(36).slice(2, 12); }
+    const key = "open";   // de sessiecode alleen volstaat om mee te doen (link + code via WhatsApp)
     const host = createHost(code, key, {onVote: c => handlers.onVote && handlers.onVote(c), onConn: n => handlers.onConn && handlers.onConn(n), onStatus: st => handlers.onStatus && handlers.onStatus(st),
       validNominee: (c, n) => !!(SHOW.categories[c] && SHOW.categories[c].nominees.some(x => +x.nr === n))});
     host.key = key;
@@ -786,6 +797,8 @@ function runShow(code, host, handlers, SHOW, nVoters, autoNext, showLive, reveal
   $("#endTitle").textContent = SHOW.title || "Belisia Awards";
   $("#stSeason").textContent = SHOW.season || "";
   const url = voteUrl(code, host.key); window._voteUrl = url;
+  document.querySelectorAll(".joinCodeTxt").forEach(e => e.textContent = code);
+  if (window._manual) document.querySelectorAll(".joinCodeTxt").forEach(e => e.parentElement.style.display = "none");
   qr($("#startQr"), url); qr($("#qrBox"), url);
   $("#vTot").textContent = nVoters;
 
@@ -1078,8 +1091,30 @@ const sfx = (() => {
 })();
 
 /* ---------------- boot ---------------- */
-if (params.get("stem")) startVoter(params.get("stem").toUpperCase());
+if (params.has("stem")){
+  const c = (params.get("stem") || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (c) startVoter(c); else startJoin();
+}
 else startPresenter();
+
+function startJoin(){
+  $("#voter").classList.remove("hidden");
+  let last = ""; try { last = localStorage.getItem("awards-joincode") || ""; } catch(e){}
+  $("#vBody").innerHTML = `<div class="vmsg" style="margin-top:6vh"><div class="mid anton goldtxt" style="font-size:30px">Doe mee met stemmen</div>
+    <p>Vul de code in die op het grote scherm staat.</p>
+    <input id="joinCode" maxlength="8" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="CODE" value="${esc(last)}"
+      style="margin-top:18px;width:100%;max-width:320px;text-align:center;font-family:Anton,Impact;font-size:44px;letter-spacing:.2em;text-transform:uppercase;padding:14px;border-radius:14px;border:2px solid var(--gold);background:#100d08;color:var(--gold2)">
+    <button class="btn gold" id="joinGo" style="display:block;width:100%;max-width:320px;margin:16px auto 0;padding:16px;font-size:18px">Meedoen</button>
+    <p id="joinErr" style="color:#e9a093"></p></div>`;
+  const go = () => {
+    const c = $("#joinCode").value.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+    if (c.length < 3){ $("#joinErr").textContent = "Vul de code van het scherm in."; return; }
+    try { localStorage.setItem("awards-joincode", c); } catch(e){}
+    const q = new URLSearchParams(location.search); q.set("stem", c); location.search = q.toString();
+  };
+  $("#joinGo").onclick = go;
+  $("#joinCode").onkeydown = e => { if (e.key === "Enter") go(); };
+}
 </script>
 </body>
 </html>
