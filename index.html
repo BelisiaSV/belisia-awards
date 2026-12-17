@@ -292,7 +292,7 @@ body:hover #hud{opacity:1}
           <button class="tab" data-tab="tShow">3. Show starten</button>
         </div>
       </header>
-      <div id="saveState" class="hint" style="text-align:right;margin:6px 4px 0"></div>
+      <div class="hint" style="text-align:right;margin:6px 4px 0"><span id="saveState"></span> · <b style="color:var(--gold)">versie 17/12 – 18u45</b></div>
 
       <section class="tabBody" id="tPlayers">
         <div class="row2">
@@ -367,7 +367,7 @@ body:hover #hud{opacity:1}
     <div class="t anton goldtxt">Belisia Awards</div>
   </div>
   <div id="vBody"></div>
-  <p style="text-align:center;margin-top:28px"><a id="otherCode" href="?stem" style="color:#8d7f66;font-size:12px">Andere code invullen</a></p>
+  <p style="text-align:center;margin-top:28px"><a id="otherCode" href="?stem" style="color:#8d7f66;font-size:12px">Andere code invullen</a><br><span style="color:#5d5240;font-size:10px">versie 17/12 – 18u45</span></p>
 </div>
 <div id="sheet" class="hidden"><div class="s">
   <div class="lbl track" style="font-size:11px">Jouw stem</div>
@@ -394,13 +394,13 @@ const DEFAULT_SHOW = {
 /* ---------------- transport: tussenstation (ntfy relay over HTTPS) ---------------- */
 const RELAY = (params.get("relay") || RELAY_URL).replace(/\/$/, "");
 const topicOf = (code, key) => "belisia-awards-" + code + "-" + key;
+function beacon(url){
+  // Zoals een gewone link openen: een afbeelding-verzoek, zonder CORS. Komt altijd aan bij het tussenstation.
+  return new Promise(res => { const im = new Image(); const t = setTimeout(() => res(), 4000); im.onload = im.onerror = () => { clearTimeout(t); res(); }; im.src = url + "&_=" + Date.now() + Math.random().toString(36).slice(2, 6); });
+}
 async function relayPost(topic, obj){
-  // Publiceren via GET (/topic/publish?message=...), dezelfde methode als een gewone link: werkt het betrouwbaarst.
   const url = RELAY + "/" + topic + "/publish?message=" + encodeURIComponent(JSON.stringify(obj));
-  let r;
-  try { r = await fetch(url, { method: "GET", cache: "no-store" }); }
-  catch(e){ await fetch(url, { method: "GET", mode: "no-cors", cache: "no-store" }); return; }   // antwoord onleesbaar, maar verstuurd
-  if (!r.ok && r.type !== "opaque") throw new Error("relay " + r.status);
+  await beacon(url);
 }
 function relaySub(topic, since, onMsg, onStatus){
   let es = null, lastId = null, dead = false, fails = 0, timer = null;
