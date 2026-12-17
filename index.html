@@ -7,6 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Anton&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5/dist/mqtt.min.js"></script>
 <script>
 /* ================= INSTELLINGEN =================
    Tussenstation: gsm's en laptop wisselen berichten uit via een gratis relay-dienst (ntfy.sh) over gewone HTTPS.
@@ -292,7 +293,7 @@ body:hover #hud{opacity:1}
           <button class="tab" data-tab="tShow">3. Show starten</button>
         </div>
       </header>
-      <div class="hint" style="text-align:right;margin:6px 4px 0"><span id="saveState"></span> · <b style="color:var(--gold)">versie 17/12 – 18u55</b></div>
+      <div class="hint" style="text-align:right;margin:6px 4px 0"><span id="saveState"></span> · <b style="color:var(--gold)">versie 17/12 – 19u35</b></div>
 
       <section class="tabBody" id="tPlayers">
         <div class="row2">
@@ -373,7 +374,7 @@ body:hover #hud{opacity:1}
     <div class="t anton goldtxt">Belisia Awards</div>
   </div>
   <div id="vBody"></div>
-  <p style="text-align:center;margin-top:28px"><a id="otherCode" href="?stem" style="color:#8d7f66;font-size:12px">Andere code invullen</a><br><span style="color:#5d5240;font-size:10px">versie 17/12 – 18u55</span></p>
+  <p style="text-align:center;margin-top:28px"><a id="otherCode" href="?stem" style="color:#8d7f66;font-size:12px">Andere code invullen</a><br><span style="color:#5d5240;font-size:10px">versie 17/12 – 19u35</span></p>
 </div>
 <div id="sheet" class="hidden"><div class="s">
   <div class="lbl track" style="font-size:11px">Jouw stem</div>
@@ -398,42 +399,48 @@ const DEFAULT_SHOW = {
 };
 
 /* ---------------- transport: tussenstation (ntfy relay over HTTPS) ---------------- */
-const RELAY = (params.get("relay") || RELAY_URL).replace(/\/$/, "");
+/* ---------------- tussenstation: MQTT over WebSocket (publieke brokers, geen account) ---------------- */
+const BROKERS = params.get("broker") ? [params.get("broker")] :
+  ["wss://broker.emqx.io:8084/mqtt", "wss://broker.hivemq.com:8884/mqtt", "wss://test.mosquitto.org:8081/mqtt"];
 const topicOf = (code, key) => "belisia-awards-" + code + "-" + key;
-function beacon(url){
-  // Zoals een gewone link openen: een afbeelding-verzoek, zonder CORS. Komt altijd aan bij het tussenstation.
-  return new Promise(res => { const im = new Image(); const t = setTimeout(() => res(), 4000); im.onload = im.onerror = () => { clearTimeout(t); res(); }; im.src = url + "&_=" + Date.now() + Math.random().toString(36).slice(2, 6); });
-}
-async function relayPost(topic, obj){
-  const url = RELAY + "/" + topic + "/publish?message=" + encodeURIComponent(JSON.stringify(obj));
-  await beacon(url);
-}
-function relaySub(topic, since, onMsg, onStatus){
-  let es = null, lastId = null, dead = false, fails = 0, timer = null;
-  const open = () => {
-    if (dead) return;
-    clearTimeout(timer);
-    const s = lastId ? lastId : since;
-    es = new EventSource(RELAY + "/" + topic + "/sse?since=" + encodeURIComponent(s));
-    es.onopen = () => { fails = 0; onStatus && onStatus("online"); };
-    es.onmessage = e => {
-      let m; try { m = JSON.parse(e.data); } catch(err){ return; }
-      if (m.event && m.event !== "message") return;
-      if (m.id) lastId = m.id;
-      let body; try { body = JSON.parse(m.message); } catch(err){ return; }
-      onMsg(body, m.time || 0);
-    };
-    es.onerror = () => {
-      onStatus && onStatus("herverbinden…");
-      // Altijd zelf (rustig) herverbinden: oplopende wachttijd + spreiding, zodat we het tussenstation niet overbelasten
-      es.close(); fails++;
-      const delay = Math.min(30000, 4000 * Math.pow(1.7, fails - 1)) * (0.75 + Math.random() * 0.5);
-      timer = setTimeout(open, delay);
-    };
+const mtopic = t => "belisia-awards-v7/" + t;
+const bus = (() => {
+  let client = null, bi = 0, online = false, everOk = false, failT = null;
+  const subs = {};            // topic -> [{onMsg,onStatus}]
+  const statusAll = st => Object.values(subs).flat().forEach(h => h.onStatus && h.onStatus(st));
+  function connect(){
+    if (typeof mqtt === "undefined"){ statusAll("offline"); return setTimeout(connect, 3000); }
+    const url = BROKERS[bi % BROKERS.length];
+    client = mqtt.connect(url, { clientId: "ba_" + Math.random().toString(36).slice(2, 12), keepalive: 30, reconnectPeriod: 3000, connectTimeout: 8000, clean: true });
+    clearTimeout(failT);
+    failT = setTimeout(() => { if (!online && !everOk && BROKERS.length > 1){ try { client.end(true); } catch(e){} bi++; connect(); } }, 9000);   // probeer volgende broker
+    client.on("connect", () => {
+      online = true; everOk = true; clearTimeout(failT);
+      Object.keys(subs).forEach(t => client.subscribe(mtopic(t), { qos: 1 }));
+      statusAll("online");
+    });
+    client.on("close", () => { if (online){ online = false; statusAll("herverbinden…"); } });
+    client.on("offline", () => { online = false; statusAll("herverbinden…"); });
+    client.on("error", () => {});
+    client.on("message", (topic, payload) => {
+      const t = topic.replace(/^belisia-awards-v7\//, "");
+      let body; try { body = JSON.parse(payload.toString()); } catch(e){ return; }
+      (subs[t] || []).forEach(h => h.onMsg(body, Math.floor(Date.now() / 1000)));
+    });
+  }
+  return {
+    sub(topic, h){ (subs[topic] = subs[topic] || []).push(h); if (!client) connect(); else if (online){ client.subscribe(mtopic(topic), { qos: 1 }); h.onStatus && h.onStatus("online"); } },
+    pub(topic, obj){
+      return new Promise((res, rej) => {
+        if (!client) connect();
+        const go = () => client.publish(mtopic(topic), JSON.stringify(obj), { qos: 1, retain: /-s$/.test(topic) }, err => err ? rej(err) : res());
+        if (online) go(); else { const t0 = Date.now(); const w = setInterval(() => { if (online){ clearInterval(w); go(); } else if (Date.now() - t0 > 15000){ clearInterval(w); rej(new Error("offline")); } }, 300); }
+      });
+    }
   };
-  open();
-  return { close(){ dead = true; es && es.close(); } };
-}
+})();
+async function relayPost(topic, obj){ await bus.pub(topic, obj); }
+function relaySub(topic, since, onMsg, onStatus){ bus.sub(topic, { onMsg, onStatus }); return { close(){} }; }
 
 /* Host (laptop): leest stemmen van het tussenstation, publiceert de stand van de show. */
 function createHost(code, key, handlers){
@@ -462,7 +469,7 @@ function createHost(code, key, handlers){
     start(){
       return new Promise((resolve, reject) => {
         let done = false;
-        const t = setTimeout(() => { if (!done){ done = true; reject(new Error("Het tussenstation (" + RELAY + ") is niet bereikbaar. Controleer het internet van de laptop.")); } }, 20000);
+        const t = setTimeout(() => { if (!done){ done = true; reject(new Error("Het tussenstation is niet bereikbaar. Controleer het internet van de laptop (probeer eventueel de hotspot van je gsm).")); } }, 20000);
         relaySub(T + "-v", "12h", handle, st => {
           handlers.onStatus && handlers.onStatus(st);
           if (st === "online" && !done){ done = true; clearTimeout(t); resolve(); }
@@ -505,7 +512,7 @@ function createClient(code, key, device, handlers){
 }
 
 function joinUrl(){ const u = new URL(location.href); u.search = "?stem"; u.hash = ""; return u.toString(); }
-function voteUrl(code, key){ const u = new URL(location.href); const rl = params.get("relay"); u.search = "?stem=" + encodeURIComponent(code) + "&k=" + encodeURIComponent(key) + (rl ? "&relay=" + encodeURIComponent(rl) : ""); u.hash = ""; return u.toString(); }
+function voteUrl(code, key){ const u = new URL(location.href); const rl = params.get("broker"); u.search = "?stem=" + encodeURIComponent(code) + "&k=" + encodeURIComponent(key) + (rl ? "&broker=" + encodeURIComponent(rl) : ""); u.hash = ""; return u.toString(); }
 function qr(el, text){
   if (typeof qrcode !== "function"){ el.textContent = text; el.style.fontSize = "10px"; return; }
   const q = qrcode(0, "M"); q.addData(text); q.make();
