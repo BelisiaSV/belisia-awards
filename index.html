@@ -292,7 +292,7 @@ body:hover #hud{opacity:1}
           <button class="tab" data-tab="tShow">3. Show starten</button>
         </div>
       </header>
-      <div class="hint" style="text-align:right;margin:6px 4px 0"><span id="saveState"></span> · <b style="color:var(--gold)">versie 17/12 – 18u45</b></div>
+      <div class="hint" style="text-align:right;margin:6px 4px 0"><span id="saveState"></span> · <b style="color:var(--gold)">versie 17/12 – 18u55</b></div>
 
       <section class="tabBody" id="tPlayers">
         <div class="row2">
@@ -310,6 +310,12 @@ body:hover #hud{opacity:1}
       </section>
 
       <section class="tabBody hidden" id="tShow">
+        <div class="row2" style="padding:12px;border:1px solid #6b5630;border-radius:12px;margin:0 0 16px">
+          <b style="margin-right:8px">Voorbereiding overzetten naar een andere browser/laptop:</b>
+          <button class="btn gold" id="bExport">💾 Exporteren (1 bestand)</button>
+          <label class="btn fileBtn">📂 Importeren<input type="file" id="impAll" accept=".bawards,application/octet-stream" hidden></label>
+          <span class="hint" id="xpHint">Alles gaat mee: spelers, rubrieken, genomineerden, clips, knippunten en introvideo.</span>
+        </div>
         <div class="grid2">
           <div>
             <label class="lab">Titel van de show</label><input type="text" id="showTitle">
@@ -367,7 +373,7 @@ body:hover #hud{opacity:1}
     <div class="t anton goldtxt">Belisia Awards</div>
   </div>
   <div id="vBody"></div>
-  <p style="text-align:center;margin-top:28px"><a id="otherCode" href="?stem" style="color:#8d7f66;font-size:12px">Andere code invullen</a><br><span style="color:#5d5240;font-size:10px">versie 17/12 – 18u45</span></p>
+  <p style="text-align:center;margin-top:28px"><a id="otherCode" href="?stem" style="color:#8d7f66;font-size:12px">Andere code invullen</a><br><span style="color:#5d5240;font-size:10px">versie 17/12 – 18u55</span></p>
 </div>
 <div id="sheet" class="hidden"><div class="s">
   <div class="lbl track" style="font-size:11px">Jouw stem</div>
@@ -749,6 +755,37 @@ async function startPresenter(){
   if (lastCode) $("#codeHint").innerHTML = `Nieuwe code = nieuwe stemming vanaf nul. Vorige sessie: <b>${esc(lastCode)}</b> (vul die in om verder te gaan met de stemmen van toen).`;
 
   renderPlayers();
+
+  /* ---- export / import ---- */
+  $("#bExport").onclick = async () => {
+    $("#xpHint").textContent = "Bezig met verzamelen…";
+    const keys = new Set();
+    cfg.players.forEach(p => p.fileKey && keys.add(p.fileKey));
+    cfg.cats.forEach(c => c.noms.forEach(n => { n.imgKey && keys.add(n.imgKey); n.clipKey && keys.add(n.clipKey); }));
+    cfg.introKey && keys.add(cfg.introKey);
+    const files = [], blobs = [];
+    for (const k of keys){ const b = await store.get("files", k).catch(() => null); if (b){ files.push({ key: k, type: b.type || "", size: b.size }); blobs.push(b); } }
+    const head = new TextEncoder().encode(JSON.stringify({ v: 1, cfg, files }));
+    const len = new Uint8Array(4); new DataView(len.buffer).setUint32(0, head.length);
+    const all = new Blob([new TextEncoder().encode("BAWX1"), len, head, ...blobs], { type: "application/octet-stream" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(all); a.download = "Belisia Awards voorbereiding.bawards"; document.body.appendChild(a); a.click();
+    $("#xpHint").textContent = `✓ Gedownload (${(all.size / 1048576).toFixed(0)} MB, ${files.length} bestanden). Open nu de app in de andere browser → tabblad 3 → Importeren.`;
+  };
+  $("#impAll").onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const magic = new TextDecoder().decode(await f.slice(0, 5).arrayBuffer());
+      if (magic !== "BAWX1") throw new Error("Dit is geen Belisia Awards-bestand.");
+      const len = new DataView(await f.slice(5, 9).arrayBuffer()).getUint32(0);
+      const head = JSON.parse(new TextDecoder().decode(await f.slice(9, 9 + len).arrayBuffer()));
+      if (!confirm(`Importeren: ${head.cfg.players.length} spelers, ${head.cfg.cats.length} rubrieken, ${head.files.length} bestanden. Wat nu in deze browser staat, wordt vervangen. Doorgaan?`)) return;
+      $("#xpHint").textContent = "Bezig met importeren…";
+      let off = 9 + len;
+      for (const fi of head.files){ await store.put("files", fi.key, new Blob([f.slice(off, off + fi.size)], { type: fi.type })); off += fi.size; }
+      await store.put("kv", "config", head.cfg);
+      alert("✓ Import gelukt. De pagina wordt herladen."); location.reload();
+    } catch(err){ alert("Import mislukt: " + (err.message || err)); }
+  };
 
   /* ---- WhatsApp ---- */
   const waText = () => `🏆 *Belisia Awards* – stem mee vanavond!\n\n1. Open deze link: ${joinUrl()}\n2. Vul de code in die op het scherm staat${$("#code").value.trim() ? ": *" + $("#code").value.trim().toUpperCase() + "*" : ""}\n\nJe stem is anoniem. Eén stem per rubriek 🗳️`;
