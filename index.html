@@ -145,6 +145,10 @@ body:hover #hud{opacity:1}
 #setup label.btn{display:inline-block;margin:0;color:var(--txt);font-size:14px;font-weight:600}
 #setup label.btn.small{font-size:12px}
 #setup label.btn.gold{color:#1a1208}
+.man{display:flex;align-items:center;justify-content:center;gap:12px;margin-top:1.2vh;pointer-events:auto}
+.man button{width:clamp(34px,3vw,56px);height:clamp(34px,3vw,56px);border-radius:50%;border:2px solid var(--gold);background:rgba(20,15,8,.9);color:var(--gold2);font-size:clamp(18px,1.8vw,32px);cursor:pointer}
+.man b{font-family:Anton,Impact;font-size:clamp(28px,3vw,58px);color:var(--gold2);min-width:2ch;text-align:center}
+.man span{display:none}
 #trimModal{position:fixed;inset:0;background:rgba(0,0,0,.82);z-index:200;display:flex;align-items:center;justify-content:center}
 #trimModal .tm{width:min(900px,94vw);background:#15110a;border:1px solid var(--gold);border-radius:16px;padding:18px}
 #tmVid{width:100%;max-height:56vh;background:#000;border-radius:10px;margin:10px 0}
@@ -318,6 +322,7 @@ body:hover #hud{opacity:1}
             <div class="chk"><input type="checkbox" id="optAuto" checked><label for="optAuto">Automatisch verder als iedereen gestemd heeft</label></div>
             <div class="chk"><input type="checkbox" id="optNow" checked><label for="optNow">Winnaar meteen tonen na elke stemming (uit = alle winnaars samen op het einde)</label></div>
             <div class="chk"><input type="checkbox" id="optLive"><label for="optLive">Tussenstand tonen tijdens het stemmen</label></div>
+            <div class="chk" style="margin-top:16px;padding:10px;border:1px solid #6b5630;border-radius:10px"><input type="checkbox" id="optManual"><label for="optManual"><b>Noodplan: handmatig stemmen</b> (geen gsm's/internet nodig: handen tellen en zelf invullen met + / −)</label></div>
             <div class="chk"><input type="checkbox" id="optReplay" checked><label for="optReplay">Slow-motion herhaling na elke clip</label></div>
           </div>
         </div>
@@ -385,8 +390,12 @@ const DEFAULT_SHOW = {
 const RELAY = (params.get("relay") || RELAY_URL).replace(/\/$/, "");
 const topicOf = (code, key) => "belisia-awards-" + code + "-" + key;
 async function relayPost(topic, obj){
-  const r = await fetch(RELAY + "/" + topic, { method: "POST", body: JSON.stringify(obj) });
-  if (!r.ok) throw new Error("relay " + r.status);
+  // Publiceren via GET (/topic/publish?message=...), dezelfde methode als een gewone link: werkt het betrouwbaarst.
+  const url = RELAY + "/" + topic + "/publish?message=" + encodeURIComponent(JSON.stringify(obj));
+  let r;
+  try { r = await fetch(url, { method: "GET", cache: "no-store" }); }
+  catch(e){ await fetch(url, { method: "GET", mode: "no-cors", cache: "no-store" }); return; }   // antwoord onleesbaar, maar verstuurd
+  if (!r.ok && r.type !== "opaque") throw new Error("relay " + r.status);
 }
 function relaySub(topic, since, onMsg, onStatus){
   let es = null, lastId = null, dead = false, fails = 0, timer = null;
@@ -757,9 +766,14 @@ async function startPresenter(){
     const host = createHost(code, key, {onVote: c => handlers.onVote && handlers.onVote(c), onConn: n => handlers.onConn && handlers.onConn(n), onStatus: st => handlers.onStatus && handlers.onStatus(st),
       validNominee: (c, n) => !!(SHOW.categories[c] && SHOW.categories[c].nominees.some(x => +x.nr === n))});
     host.key = key;
-    $("#bStart").disabled = true; $("#bStart").textContent = "Verbinden…";
-    try { await host.start(); }
-    catch(e){ alert(e.message || e); $("#bStart").disabled = false; $("#bStart").textContent = "Start de show"; return; }
+    const manual = $("#optManual").checked;
+    if (manual){ host.setState = () => {}; }
+    else {
+      $("#bStart").disabled = true; $("#bStart").textContent = "Verbinden…";
+      try { await host.start(); }
+      catch(e){ alert((e.message || e) + "\n\nTip: vink 'Noodplan: handmatig stemmen' aan om de show zonder gsm's te doen."); $("#bStart").disabled = false; $("#bStart").textContent = "Start de show"; return; }
+    }
+    window._manual = manual;
     $("#setup").classList.add("hidden");
     try { document.documentElement.requestFullscreen && await document.documentElement.requestFullscreen(); } catch(e){}
     runShow(code, host, handlers, SHOW, +$("#nVoters").value || 1, $("#optAuto").checked, $("#optLive").checked, $("#optNow").checked, $("#optReplay").checked);
@@ -776,6 +790,11 @@ function runShow(code, host, handlers, SHOW, nVoters, autoNext, showLive, reveal
   $("#vTot").textContent = nVoters;
 
   const votes = host.votes;
+  const manual = !!window._manual;
+  if (manual){
+    document.querySelectorAll("#startQr, #qrBox").forEach(e => e.style.display = "none");
+    document.querySelectorAll("#scStart .lbl.track").forEach(e => { if (/Scan|aangemeld/.test(e.textContent)) e.style.display = "none"; });
+  }
   let nConn = 0, netStatus = "online";
   const hud = () => { $("#hud").textContent = `Sessie ${code} · stap ${idx + 1}/${steps.length} · ${nConn} gsm's aangemeld` + (netStatus !== "online" ? " · " + netStatus : ""); $("#nConn").textContent = nConn; };
   handlers.onVote = c => { if (cur && cur.k === "ov" && c === cur.c) refreshVotes(true); };
@@ -819,6 +838,11 @@ function runShow(code, host, handlers, SHOW, nVoters, autoNext, showLive, reveal
       cats[cur.c].nominees.forEach((x, i) => { const cnt = [...m.values()].filter(v => v === x.nr).length; const bar = document.querySelector(`#ovGrid .card:nth-child(${i + 1}) .bar i`); if (bar) bar.style.width = (n ? cnt / n * 100 : 0) + "%"; });
     }
     if (fresh){ const t = $("#toast"); t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 1400); sfx.ping(); }
+    if (manual){
+      cats[cur.c].nominees.forEach((x, i) => { const el = document.querySelector(`#ovGrid .card:nth-child(${i + 1}) .man b`); if (el) el.textContent = [...m.values()].filter(v => v === x.nr).length; });
+      $("#vbState").textContent = "Steek je hand op · de stemmen worden geteld";
+      return;
+    }
     if (n >= nVoters && !closing){
       $("#vbState").textContent = "Iedereen heeft gestemd";
       $("#allIn").classList.add("show"); sfx.hit();
@@ -908,11 +932,13 @@ function runShow(code, host, handlers, SHOW, nVoters, autoNext, showLive, reveal
       const c = cats[s.c];
       $("#ovLbl").textContent = `Rubriek ${s.c + 1} / ${N} · De genomineerden`;
       $("#ovTitle").textContent = c.title;
-      $("#ovGrid").innerHTML = c.nominees.map((n, i) => cardHtml(n, i, showLive ? `<div class="bar"><i></i></div>` : "")).join("");
+      $("#ovGrid").innerHTML = c.nominees.map((n, i) => cardHtml(n, i, (showLive ? `<div class="bar"><i></i></div>` : "") + (manual ? `<div class="man"><button data-d="-1">−</button><b>0</b><button data-d="1">+</button><span>toets ${i + 1}</span></div>` : ""))).join("");
+      if (manual){ $("#qrBox").style.display = "none";
+        document.querySelectorAll("#ovGrid .man button").forEach(btn => btn.onclick = e => { const i = [...document.querySelectorAll("#ovGrid .card")].indexOf(btn.closest(".card")); manVote(i, +btn.dataset.d); }); }
       $("#tokens").innerHTML = ""; $("#vbState").textContent = "Stem nu via je gsm";
       showScreen("ov");
       const done = (votes[s.c] || new Map()).size >= nVoters;
-      if (!done) setState({phase:"vote", cat:s.c, title:c.title, nominees:c.nominees.map(n => ({nr:n.nr, name:n.name, extra:n.extra || ""}))});
+      if (!done && !manual) setState({phase:"vote", cat:s.c, title:c.title, nominees:c.nominees.map(n => ({nr:n.nr, name:n.name, extra:n.extra || ""}))});
       refreshVotes(false);
     }
     else if (s.k === "finale"){ showScreen("scFinale"); sfx.hit(); setState({phase:"finale", cat:-1}); }
@@ -958,6 +984,13 @@ function runShow(code, host, handlers, SHOW, nVoters, autoNext, showLive, reveal
   $("#bPrev").onclick = () => go(-1);
   $("#bFs").onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
   $("#bSim").onclick = simVote; if (!params.has("test")) $("#bSim").classList.add("hidden");
+  function manVote(i, d){
+    if (!cur || cur.k !== "ov") return;
+    const n = cats[cur.c].nominees[i]; if (!n) return;
+    const m = (votes[cur.c] = votes[cur.c] || new Map());
+    if (d > 0){ host.addLocal(cur.c, "hand-" + Math.random().toString(36).slice(2), n.nr); refreshVotes(true); }
+    else { for (const [k, v] of m){ if (v === n.nr && k.startsWith("hand-")){ m.delete(k); break; } } refreshVotes(false); }
+  }
   function simVote(){
     if (!cur || cur.k !== "ov") return;
     const c = cats[cur.c], n = c.nominees[Math.floor(Math.random() * c.nominees.length)];
@@ -969,6 +1002,8 @@ function runShow(code, host, handlers, SHOW, nVoters, autoNext, showLive, reveal
     else if (e.key === "ArrowLeft" || e.key === "PageUp"){ go(-1); }
     else if (e.key === "f" || e.key === "F"){ $("#bFs").click(); }
     else if ((e.key === "s" || e.key === "S") && params.has("test")){ simVote(); }
+    else if (manual && /^[1-9]$/.test(e.key)){ manVote(+e.key - 1, 1); }
+    else if (manual && /^[!@#$%^&*(]$/.test(e.key)){ manVote("!@#$%^&*(".indexOf(e.key), -1); }
     else if (e.key === "Escape" && !document.fullscreenElement){ if (confirm("Terug naar het beheerpaneel? De stemmen van deze sessie blijven bewaard (zelfde sessiecode).")) location.reload(); }
   });
   go(1);
